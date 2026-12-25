@@ -17,7 +17,7 @@ from .models import PluginRecord
 
 _logger = logging.getLogger("caster.plugins.plugin_manager.manifest")
 
-DEFAULT_MANIFEST_URL = "https://raw.githubusercontent.com/amirf147/caster-plugins/master/manifest.json"
+DEFAULT_MANIFEST_URL = "https://raw.githubusercontent.com/amirf147/caster-plugins/main/manifest.json"
 
 
 def parse_version_tuple(v_str: str) -> Tuple[int, ...]:

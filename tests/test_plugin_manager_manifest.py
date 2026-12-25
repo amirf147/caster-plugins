@@ -10,7 +10,11 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from plugins.plugin_manager.core.manifest import ManifestResolver, parse_version_tuple
+from plugins.plugin_manager.core.manifest import (
+    DEFAULT_MANIFEST_URL,
+    ManifestResolver,
+    parse_version_tuple,
+)
 from plugins.plugin_manager.core.models import PluginHealthState, PluginMetadata, PluginRecord
 
 
@@ -28,6 +32,10 @@ class TestManifestResolver(unittest.TestCase):
         self.assertEqual(parse_version_tuple("v2.0.0"), (2, 0, 0))
         self.assertEqual(parse_version_tuple("1.0"), (1, 0))
         self.assertEqual(parse_version_tuple("invalid"), (0, 0, 0))
+
+    def test_default_manifest_url_targets_main_branch(self):
+        self.assertTrue(DEFAULT_MANIFEST_URL.endswith("/main/manifest.json"))
+        self.assertNotIn("/master/", DEFAULT_MANIFEST_URL)
 
     def test_load_manifest_and_audit_updates(self):
         manifest_payload = {
