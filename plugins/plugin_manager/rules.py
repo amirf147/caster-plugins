@@ -21,8 +21,9 @@ try:
     from castervoice.lib.ctrl.mgr.rule_details import RuleDetails
 except ImportError:
     class RuleDetails:  # type: ignore[no-redef]
-        def __init__(self, name=""):
+        def __init__(self, name="", watch_exclusion=False, **kwargs):
             self.name = name
+            self.watch_exclusion = watch_exclusion
 
 from .runner_bridge import close_manager, open_manager_process, refresh_manager
 
@@ -53,7 +54,7 @@ class PluginManagerRule(MappingRule):
 
 def get_rule() -> Tuple[type, RuleDetails]:
     """Returns rule class and RuleDetails configuration."""
-    details = RuleDetails(name="plugin manager")
+    details = RuleDetails(name="plugin manager", watch_exclusion=True)
     return PluginManagerRule, details
 
 

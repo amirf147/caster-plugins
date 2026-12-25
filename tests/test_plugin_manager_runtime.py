@@ -48,6 +48,7 @@ class TestPluginManagerRuntime(unittest.TestCase):
         rule_class, details = get_rule()
         self.assertEqual(rule_class, PluginManagerRule)
         self.assertEqual(details.name, "plugin manager")
+        self.assertTrue(details.watch_exclusion)
 
     def test_plugin_lifecycle_exports_rule(self):
         """Verifies that PluginManagerPlugin.get_rules returns companion rule."""
@@ -58,6 +59,24 @@ class TestPluginManagerRuntime(unittest.TestCase):
         rule_class, details = rules[0]
         self.assertEqual(rule_class, PluginManagerRule)
         self.assertEqual(details.name, "plugin manager")
+        self.assertTrue(details.watch_exclusion)
+
+    def test_plugin_lifecycle_delegates_grammar_management_to_host(self):
+        """Verifies PluginManagerPlugin does not directly mutate GrammarManager internals."""
+        mock_nexus = MagicMock()
+        mock_gm = MagicMock()
+        mock_nexus._grammar_manager = mock_gm
+
+        plugin = PluginManagerPlugin()
+        with patch("plugins.plugin_manager.plugin.PluginManagerIpcServer") as mock_ipc_cls:
+            plugin.initialize(nexus=mock_nexus, config={})
+            plugin.start()
+            plugin.stop()
+            mock_ipc_cls.return_value.start.assert_called_once()
+            mock_ipc_cls.return_value.stop.assert_called_once()
+
+        mock_gm.register_rule.assert_not_called()
+        mock_gm._delegate_enable_rule.assert_not_called()
 
     @patch("subprocess.Popen")
     def test_process_bridge_dispatch_and_single_instance(self, mock_popen):
