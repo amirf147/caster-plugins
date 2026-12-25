@@ -30,6 +30,7 @@ if sys.platform == "win32":
     GENERIC_WRITE = 0x40000000
     OPEN_EXISTING = 3
     FILE_ATTRIBUTE_NORMAL = 0x80
+    PIPE_TYPE_MESSAGE = 0x00000004
     INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
 
     _kernel32.CreateFileW.argtypes = [
@@ -55,6 +56,15 @@ if sys.platform == "win32":
     _kernel32.FlushFileBuffers.argtypes = [wintypes.HANDLE]
     _kernel32.FlushFileBuffers.restype = wintypes.BOOL
 
+    _kernel32.GetNamedPipeInfo.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    _kernel32.GetNamedPipeInfo.restype = wintypes.BOOL
+
     _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     _kernel32.CloseHandle.restype = wintypes.BOOL
 else:
@@ -62,6 +72,7 @@ else:
     GENERIC_WRITE = 0
     OPEN_EXISTING = 0
     FILE_ATTRIBUTE_NORMAL = 0
+    PIPE_TYPE_MESSAGE = 0
     INVALID_HANDLE_VALUE = -1
 
 
@@ -131,6 +142,8 @@ class NamedPipeTransport(object):
         min_backoff: float = 0.05,
         max_backoff: float = 1.0,
         backoff_factor: float = 1.5,
+        health_check_interval: float = 1.0,
+        clock: Callable[[], float] = time.monotonic,
     ):
         self._pipe_name = pipe_name
         if pipe_name.startswith("\\\\.\\pipe\\"):
@@ -145,6 +158,8 @@ class NamedPipeTransport(object):
         self._min_backoff = min_backoff
         self._max_backoff = max_backoff
         self._backoff_factor = backoff_factor
+        self._health_check_interval = float(health_check_interval)
+        self._clock = clock
 
         self._queue = queue.Queue(maxsize=max_queue_size)
         self._lifecycle_lock = threading.RLock()
@@ -224,17 +239,82 @@ class NamedPipeTransport(object):
             time.sleep(0.01)
         return True
 
+    def _maintain_idle_connection(
+        self,
+        handle: Any,
+        current_backoff: float,
+        last_activity: float,
+        next_reconnect_at: float,
+    ):
+        """
+        Proactively probes open handles for server disconnects and attempts
+        reconnection with full state replay while the send queue is idle.
+        """
+        now = self._clock()
+
+        if self._is_valid_handle(handle):
+            if (now - last_activity) >= self._health_check_interval:
+                if self._probe_handle(handle):
+                    last_activity = now
+                else:
+                    _logger.debug(
+                        "Named pipe %s health probe failed; closing stale handle.",
+                        self._pipe_name,
+                    )
+                    self._close_handle(handle)
+                    handle = INVALID_HANDLE_VALUE
+                    self._connected = False
+                    current_backoff = self._min_backoff
+                    next_reconnect_at = now
+
+        if not self._is_valid_handle(handle) and now >= next_reconnect_at:
+            self._connected = False
+            candidate = self._open_pipe()
+            if self._is_valid_handle(candidate):
+                handle = candidate
+                current_backoff = self._min_backoff
+                self._connected = True
+                if not self._replay_cached_state(handle):
+                    self._close_handle(handle)
+                    handle = INVALID_HANDLE_VALUE
+                    self._connected = False
+                    next_reconnect_at = now + current_backoff
+                    current_backoff = min(current_backoff * self._backoff_factor, self._max_backoff)
+                else:
+                    last_activity = now
+                    next_reconnect_at = now
+            else:
+                handle = INVALID_HANDLE_VALUE
+                next_reconnect_at = now + current_backoff
+                current_backoff = min(current_backoff * self._backoff_factor, self._max_backoff)
+
+        return handle, current_backoff, last_activity, next_reconnect_at
+
     def _sender_loop(self) -> None:
         """Background worker consuming queue items and writing to Named Pipe."""
         handle = INVALID_HANDLE_VALUE
         pending_bytes: Optional[bytes] = None
         current_backoff = self._min_backoff
+        last_activity = self._clock()
+        next_reconnect_at = 0.0
 
         while self._running:
             if pending_bytes is None:
                 try:
-                    first_item = self._queue.get(timeout=0.1)
+                    first_item = self._queue.get(timeout=0.05)
                 except queue.Empty:
+                    if (
+                        self._health_check_interval > 0
+                        and (sys.platform == "win32" or _kernel32 is not None)
+                    ):
+                        handle, current_backoff, last_activity, next_reconnect_at = (
+                            self._maintain_idle_connection(
+                                handle,
+                                current_backoff,
+                                last_activity,
+                                next_reconnect_at,
+                            )
+                        )
                     continue
 
                 items = [first_item]
@@ -267,6 +347,7 @@ class NamedPipeTransport(object):
                     handle = INVALID_HANDLE_VALUE
                     self._stop_event.wait(timeout=current_backoff)
                     current_backoff = min(current_backoff * self._backoff_factor, self._max_backoff)
+                    next_reconnect_at = self._clock() + current_backoff
                     continue
 
                 current_backoff = self._min_backoff
@@ -278,7 +359,10 @@ class NamedPipeTransport(object):
                     self._connected = False
                     self._stop_event.wait(timeout=current_backoff)
                     current_backoff = min(current_backoff * self._backoff_factor, self._max_backoff)
+                    next_reconnect_at = self._clock() + current_backoff
                     continue
+
+                last_activity = self._clock()
 
             if not self._write_bytes(handle, pending_bytes):
                 self._close_handle(handle)
@@ -286,9 +370,11 @@ class NamedPipeTransport(object):
                 self._connected = False
                 self._stop_event.wait(timeout=current_backoff)
                 current_backoff = min(current_backoff * self._backoff_factor, self._max_backoff)
+                next_reconnect_at = self._clock() + current_backoff
             else:
                 self._flush_handle(handle)
                 pending_bytes = None
+                last_activity = self._clock()
 
         if self._is_valid_handle(handle):
             if self._on_stop_payload is not None:
@@ -371,6 +457,28 @@ class NamedPipeTransport(object):
                 return False
             total += written.value
         return True
+
+    def _probe_handle(self, handle: Any) -> bool:
+        """
+        Verifies whether an open Named Pipe handle is still connected to its server.
+
+        For byte-mode pipes, performs a zero-byte WriteFile which detects both
+        DisconnectNamedPipe and server CloseHandle without waking server ReadFile
+        or emitting payload bytes. For message-mode pipes, uses replay or
+        FlushFileBuffers to avoid injecting an empty message frame.
+        """
+        if not _kernel32 or not self._is_valid_handle(handle):
+            return False
+        flags = wintypes.DWORD(0)
+        is_message_pipe = False
+        if _kernel32.GetNamedPipeInfo(handle, ctypes.byref(flags), None, None, None):
+            is_message_pipe = bool(flags.value & PIPE_TYPE_MESSAGE)
+        if is_message_pipe:
+            if self._replay_provider is not None:
+                return self._replay_cached_state(handle)
+            return self._flush_handle(handle)
+        written = wintypes.DWORD(0)
+        return bool(_kernel32.WriteFile(handle, b"", 0, ctypes.byref(written), None))
 
     def _flush_handle(self, handle: Any) -> bool:
         """Flushes the pipe buffer to disk/remote end."""

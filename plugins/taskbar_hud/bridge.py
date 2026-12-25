@@ -35,7 +35,11 @@ class TaskbarHudBridgeClient(object):
     _instance = None
     _lock = threading.RLock()
 
-    def __init__(self, pipe_name: str = "CasterTaskbarHud"):
+    def __init__(
+        self,
+        pipe_name: str = "CasterTaskbarHud",
+        health_check_interval: float = 1.0,
+    ):
         self._pipe_name = pipe_name
         self._state_lock = threading.RLock()
 
@@ -49,6 +53,7 @@ class TaskbarHudBridgeClient(object):
             pipe_name=pipe_name,
             framing=NdjsonFraming(),
             replay_provider=self._get_replay_payloads,
+            health_check_interval=health_check_interval,
         )
         self._queue = self._transport.queue
 

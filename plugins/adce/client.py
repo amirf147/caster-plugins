@@ -165,6 +165,10 @@ class AdceBridgeClient(object):
                 resp = conn.getresponse()
 
                 if resp.status != 200:
+                    if self._is_connected:
+                        self._is_connected = False
+                        self._post_url = None
+                        self._handle_disconnect()
                     time.sleep(2.0)
                     continue
 
@@ -195,6 +199,12 @@ class AdceBridgeClient(object):
                             current_event = "message"
                         else:
                             self._handle_data_message(data_str)
+
+                if self._is_connected:
+                    self._is_connected = False
+                    self._post_url = None
+                    print("\n[ADCE Bridge] SSE stream closed by ADCE daemon (reconnecting in background...)")
+                    self._handle_disconnect()
 
             except (http.client.HTTPException, TimeoutError, OSError, ConnectionError):
                 if self._is_connected:

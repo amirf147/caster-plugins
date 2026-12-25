@@ -7,7 +7,9 @@ and updated bridge clients and printer handlers.
 """
 
 import json
+import os
 import struct
+import sys
 import threading
 import time
 import unittest
@@ -263,6 +265,207 @@ class TestNamedPipeTransportLifecycle(unittest.TestCase):
 
         expected_clear = LengthPrefixedFraming().encode({"op": "clear"})
         self.assertIn(expected_clear, written_data)
+
+    def test_idle_health_probe_detects_disconnect_and_replays_baseline_on_reconnect(self):
+        fake_now = [100.0]
+        writes = []
+        closes = []
+        probe_results = [True, False]
+        open_results = [INVALID_HANDLE_VALUE, 202]
+
+        baseline = [{
+            "mic_state": "sleeping",
+            "command": "Sleeping",
+            "rules": "Python, VSCode",
+            "adce_zone": "editor",
+            "status": "sleeping",
+        }]
+
+        transport = NamedPipeTransport(
+            pipe_name="test_idle_reconnect",
+            framing=NdjsonFraming(),
+            replay_provider=lambda: baseline,
+            min_backoff=0.1,
+            max_backoff=1.0,
+            backoff_factor=2.0,
+            health_check_interval=1.0,
+            clock=lambda: fake_now[0],
+        )
+        transport._probe_handle = MagicMock(side_effect=probe_results)
+        transport._open_pipe = MagicMock(side_effect=open_results)
+        transport._write_bytes = lambda h, data: writes.append((h, data)) or True
+        transport._flush_handle = MagicMock(return_value=True)
+        transport._close_handle = lambda h: closes.append(h) or True
+
+        handle = 101
+        transport._connected = True
+        current_backoff = 0.1
+        last_activity = 100.0
+        next_reconnect_at = 0.0
+
+        # 1. Before interval elapses: no probe
+        fake_now[0] = 100.5
+        handle, current_backoff, last_activity, next_reconnect_at = (
+            transport._maintain_idle_connection(handle, current_backoff, last_activity, next_reconnect_at)
+        )
+        self.assertEqual(handle, 101)
+        self.assertEqual(transport._probe_handle.call_count, 0)
+
+        # 2. Healthy probe at t=101.0: stays connected, zero writes
+        fake_now[0] = 101.0
+        handle, current_backoff, last_activity, next_reconnect_at = (
+            transport._maintain_idle_connection(handle, current_backoff, last_activity, next_reconnect_at)
+        )
+        self.assertEqual(handle, 101)
+        self.assertTrue(transport.is_connected)
+        self.assertEqual(last_activity, 101.0)
+        self.assertEqual(len(writes), 0)
+
+        # 3. Probe fails at t=102.0 (mod disabled): closes stale handle, first reconnect fails
+        fake_now[0] = 102.0
+        handle, current_backoff, last_activity, next_reconnect_at = (
+            transport._maintain_idle_connection(handle, current_backoff, last_activity, next_reconnect_at)
+        )
+        self.assertEqual(handle, INVALID_HANDLE_VALUE)
+        self.assertFalse(transport.is_connected)
+        self.assertEqual(closes, [101])
+        self.assertAlmostEqual(next_reconnect_at, 102.1)
+
+        # 4. Before backoff deadline: does not open prematurely
+        fake_now[0] = 102.05
+        handle, current_backoff, last_activity, next_reconnect_at = (
+            transport._maintain_idle_connection(handle, current_backoff, last_activity, next_reconnect_at)
+        )
+        self.assertEqual(handle, INVALID_HANDLE_VALUE)
+        self.assertEqual(transport._open_pipe.call_count, 1)
+
+        # 5. Mod re-enabled at t=102.2: reconnects while idle and replays full baseline state
+        fake_now[0] = 102.2
+        handle, current_backoff, last_activity, next_reconnect_at = (
+            transport._maintain_idle_connection(handle, current_backoff, last_activity, next_reconnect_at)
+        )
+        self.assertEqual(handle, 202)
+        self.assertTrue(transport.is_connected)
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0][0], 202)
+        replayed = json.loads(writes[0][1].decode("utf-8").strip())
+        self.assertEqual(replayed["mic_state"], "sleeping")
+        self.assertEqual(replayed["rules"], "Python, VSCode")
+        self.assertEqual(replayed["adce_zone"], "editor")
+        self.assertEqual(replayed["command"], "Sleeping")
+        self.assertEqual(replayed["status"], "sleeping")
+
+    def test_idle_disconnect_immediate_reconnect_when_server_already_restarted(self):
+        fake_now = [50.0]
+        writes = []
+        closes = []
+
+        transport = NamedPipeTransport(
+            pipe_name="test_immediate_reconnect",
+            framing=NdjsonFraming(),
+            replay_provider=lambda: [{"mic_state": "on", "rules": "Global", "adce_zone": "--"}],
+            health_check_interval=1.0,
+            clock=lambda: fake_now[0],
+        )
+        transport._probe_handle = MagicMock(return_value=False)
+        transport._open_pipe = MagicMock(return_value=303)
+        transport._write_bytes = lambda h, data: writes.append((h, data)) or True
+        transport._flush_handle = MagicMock(return_value=True)
+        transport._close_handle = lambda h: closes.append(h) or True
+        transport._connected = True
+
+        fake_now[0] = 51.0
+        handle, _, _, _ = transport._maintain_idle_connection(101, 0.05, 50.0, 0.0)
+        self.assertEqual(closes, [101])
+        self.assertEqual(handle, 303)
+        self.assertTrue(transport.is_connected)
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0][0], 303)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows Named Pipe integration test")
+    def test_win32_live_named_pipe_idle_disconnect_and_reconnect_replay(self):
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.windll.kernel32
+        k32.CreateNamedPipeW.restype = wintypes.HANDLE
+        k32.ConnectNamedPipe.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+        k32.ConnectNamedPipe.restype = wintypes.BOOL
+        k32.ReadFile.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_char_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.c_void_p,
+        ]
+        k32.ReadFile.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        pipe_short = f"CasterHudReconnectTest_{os.getpid()}_{time.monotonic_ns()}"
+        pipe_full = f"\\\\.\\pipe\\{pipe_short}"
+        srv1 = k32.CreateNamedPipeW(pipe_full, 1, 0, 1, 4096, 4096, 0, None)
+        self.assertNotEqual(srv1, INVALID_HANDLE_VALUE)
+
+        srv2 = INVALID_HANDLE_VALUE
+        bridge = TaskbarHudBridgeClient(pipe_name=pipe_short, health_check_interval=0.05)
+        bridge._transport._min_backoff = 0.02
+        bridge._transport._max_backoff = 0.05
+
+        srv1_received = []
+        srv2_received = []
+
+        def read_one_line(srv_handle, bucket):
+            k32.ConnectNamedPipe(srv_handle, None)
+            buf = ctypes.create_string_buffer(4096)
+            n = wintypes.DWORD(0)
+            if k32.ReadFile(srv_handle, buf, 4096, ctypes.byref(n), None) and n.value > 0:
+                bucket.append(buf.raw[: n.value].decode("utf-8", errors="ignore"))
+
+        t1 = threading.Thread(target=read_one_line, args=(srv1, srv1_received), daemon=True)
+        t1.start()
+
+        try:
+            bridge.send_update(
+                mic_state="sleeping",
+                command="Sleeping",
+                rules="PythonRule, VSCode",
+                adce_zone="editor",
+                status="sleeping",
+            )
+            bridge.start()
+
+            t1.join(timeout=2.0)
+            self.assertTrue(srv1_received, "First pipe server did not receive initial telemetry")
+
+            # Simulate Windhawk mod unload (CloseHandle without DisconnectNamedPipe) while client is idle
+            k32.CloseHandle(srv1)
+            srv1 = INVALID_HANDLE_VALUE
+
+            # Recreate fresh pipe server simulating Windhawk mod restart with blank canvas
+            srv2 = k32.CreateNamedPipeW(pipe_full, 1, 0, 1, 4096, 4096, 0, None)
+            self.assertNotEqual(srv2, INVALID_HANDLE_VALUE)
+
+            t2 = threading.Thread(target=read_one_line, args=(srv2, srv2_received), daemon=True)
+            t2.start()
+            t2.join(timeout=2.5)
+
+            self.assertTrue(
+                srv2_received,
+                "Idle TaskbarHudBridgeClient failed to detect broken pipe, reconnect, and replay state",
+            )
+            first_line = srv2_received[0].splitlines()[0]
+            replayed = json.loads(first_line)
+            self.assertEqual(replayed["mic_state"], "sleeping")
+            self.assertEqual(replayed["command"], "Sleeping")
+            self.assertEqual(replayed["rules"], "PythonRule, VSCode")
+            self.assertEqual(replayed["adce_zone"], "editor")
+            self.assertEqual(replayed["status"], "sleeping")
+        finally:
+            bridge.stop()
+            if srv1 != INVALID_HANDLE_VALUE:
+                k32.CloseHandle(srv1)
+            if srv2 != INVALID_HANDLE_VALUE:
+                k32.CloseHandle(srv2)
 
 
 class TestDynamicCursorBridgeRefactored(unittest.TestCase):

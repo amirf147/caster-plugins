@@ -122,9 +122,7 @@ class TaskbarHudPlugin(PluginBase):
         self._running = True
 
         if self._bridge:
-            self._bridge.start()
-
-            # Push initial baseline state immediately on startup
+            # Seed initial baseline state before starting transport so first connect replays real mic state
             current_mic = "on"
             if self._nexus and hasattr(self._nexus, "engine_modes_manager") and self._nexus.engine_modes_manager:
                 current_mic = self._nexus.engine_modes_manager.get_mic_mode() or "on"
@@ -139,6 +137,7 @@ class TaskbarHudPlugin(PluginBase):
                 rules="Global",
                 adce_zone="--",
             )
+            self._bridge.start()
 
         if DesktopContextProvider:
             DesktopContextProvider.get_instance().add_listener(self._on_desktop_context_changed)

@@ -10,6 +10,7 @@ details, and seamless integration with Dynamic Cursor and Taskbar HUD plugins.
 """
 
 from dataclasses import FrozenInstanceError
+import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -476,6 +477,151 @@ class TestAdceGitCommitPredicate(unittest.TestCase):
             self.assertFalse(self.client.is_ide_terminal())
             self.client._current_zone = "editor"
             self.assertFalse(self.client.is_ide_editor())
+
+
+class TestAdceStallFallbackAndHookRecovery(unittest.TestCase):
+    """Verifies ADCE silent stall fallback, heartbeat refresh, and WinEventHook recovery."""
+
+    def test_adce_stall_fallback_on_foreground_window_change(self):
+        fake_now = [100.0]
+        provider = DesktopContextProvider(
+            enable_hooks=False,
+            adce_stale_timeout=5.0,
+            clock=lambda: fake_now[0],
+        )
+        received = []
+        provider.add_listener(received.append)
+
+        # ADCE connects and reports integrated terminal in VSCode
+        provider.update_adce_context(
+            semantic_zone="terminal",
+            active_file="app.py",
+            terminal_shell="pwsh.exe",
+            is_connected=True,
+            process_name="code",
+            window_title="app.py - VSCode",
+        )
+        self.assertTrue(received[-1].is_adce_connected)
+        self.assertEqual(received[-1].semantic_zone, SemanticZone.TERMINAL)
+
+        # While ADCE is fresh, case-insensitive same-process Win32 update preserves ADCE zone
+        fake_now[0] = 102.0
+        provider._handle_foreground_window_changed(555, "Code", "app.py - VSCode")
+        self.assertEqual(received[-1].hwnd, 555)
+        self.assertEqual(received[-1].semantic_zone, SemanticZone.TERMINAL)
+        self.assertEqual(received[-1].terminal_shell, "pwsh.exe")
+        self.assertTrue(received[-1].is_adce_connected)
+
+        # While ADCE is fresh, switching to another app immediately reflects Win32 fallback (no lockout)
+        fake_now[0] = 102.5
+        provider._handle_foreground_window_changed(777, "waterfox", "Docs - Waterfox")
+        self.assertEqual(received[-1].process_name, "waterfox")
+        self.assertEqual(received[-1].semantic_zone, SemanticZone.WEB)
+        self.assertEqual(received[-1].terminal_shell, "")
+        self.assertTrue(received[-1].is_adce_connected)
+
+        # Advance past adce_stale_timeout (5.0s since last ADCE update at t=100.0)
+        fake_now[0] = 106.0
+        provider._handle_foreground_window_changed(888, "notepad", "notes.txt - Notepad")
+        self.assertEqual(received[-1].process_name, "notepad")
+        self.assertEqual(received[-1].semantic_zone, SemanticZone.DOCUMENT)
+        self.assertFalse(received[-1].is_adce_connected)
+
+        # ADCE recovery restores connected state
+        fake_now[0] = 107.0
+        provider.update_adce_context(
+            semantic_zone="document",
+            active_file="notes.txt",
+            terminal_shell="",
+            is_connected=True,
+            process_name="notepad",
+            window_title="notes.txt - Notepad",
+        )
+        self.assertTrue(received[-1].is_adce_connected)
+        self.assertEqual(received[-1].hwnd, 888)
+
+    def test_adce_stall_fallback_when_idle_and_identical_heartbeat_refresh(self):
+        fake_now = [10.0]
+        provider = DesktopContextProvider(
+            enable_hooks=False,
+            adce_stale_timeout=5.0,
+            clock=lambda: fake_now[0],
+        )
+        received = []
+        provider.add_listener(received.append)
+
+        provider.update_adce_context(
+            semantic_zone="terminal",
+            active_file="script.py",
+            terminal_shell="pwsh.exe",
+            is_connected=True,
+            process_name="code",
+            window_title="script.py - VSCode",
+        )
+        count_after_connect = len(received)
+
+        # Identical ADCE poll refreshes heartbeat timestamp without redundant listener dispatch
+        fake_now[0] = 14.0
+        provider.update_adce_context(
+            semantic_zone="terminal",
+            active_file="script.py",
+            terminal_shell="pwsh.exe",
+            is_connected=True,
+            process_name="code",
+            window_title="script.py - VSCode",
+        )
+        self.assertEqual(len(received), count_after_connect)
+
+        # At t=18.0 (4.0s since refreshed heartbeat), ADCE is still healthy
+        fake_now[0] = 18.0
+        self.assertFalse(provider._check_adce_staleness())
+        self.assertTrue(provider.get_current_snapshot().is_adce_connected)
+
+        # At t=20.0 (6.0s since last heartbeat), ADCE stalls and falls back cleanly while idle
+        fake_now[0] = 20.0
+        self.assertTrue(provider._check_adce_staleness())
+        snap = provider.get_current_snapshot()
+        self.assertFalse(snap.is_adce_connected)
+        self.assertEqual(snap.process_name, "code")
+        self.assertEqual(snap.window_title, "script.py - VSCode")
+        self.assertEqual(snap.semantic_zone, SemanticZone.EDITOR)
+        self.assertEqual(snap.active_file, "")
+        self.assertEqual(snap.terminal_shell, "")
+        self.assertEqual(received[-1], snap)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows WinEventHook test")
+    def test_win_event_hook_loop_recovers_from_null_hook_and_unexpected_wm_quit(self):
+        provider = DesktopContextProvider(enable_hooks=True, hook_retry_delay=0.0)
+        provider._running = True
+
+        mock_user32 = MagicMock()
+        mock_kernel32 = MagicMock()
+        mock_kernel32.GetCurrentThreadId.return_value = 999
+
+        # First SetWinEventHook fails (NULL), second succeeds (1001), third succeeds (1002)
+        mock_user32.SetWinEventHook.side_effect = [0, 1001, 1002]
+
+        get_msg_calls = [0]
+
+        def fake_get_message(*args):
+            get_msg_calls[0] += 1
+            if get_msg_calls[0] == 1:
+                # Unexpected WM_QUIT while provider._running is still True
+                return 0
+            # Second loop terminates cleanly on stop
+            provider._running = False
+            return 0
+
+        mock_user32.GetMessageW.side_effect = fake_get_message
+
+        with patch("plugins.common.desktop_context._user32", mock_user32), \
+                patch("plugins.common.desktop_context._kernel32", mock_kernel32), \
+                patch("plugins.common.desktop_context.WINEVENTPROC", side_effect=lambda fn: fn):
+            provider._win_event_hook_loop()
+
+        self.assertEqual(mock_user32.SetWinEventHook.call_count, 3)
+        unhook_handles = [call.args[0] for call in mock_user32.UnhookWinEvent.call_args_list]
+        self.assertEqual(unhook_handles, [1001, 1002])
 
 
 if __name__ == "__main__":

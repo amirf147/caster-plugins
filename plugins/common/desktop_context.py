@@ -336,12 +336,26 @@ class DesktopContextProvider:
     _lock = threading.RLock()
     _default_enable_hooks: bool = True
 
-    def __init__(self, enable_hooks: bool = True):
+    def __init__(
+        self,
+        enable_hooks: bool = True,
+        adce_stale_timeout: float = 5.0,
+        clock: Callable[[], float] = time.monotonic,
+        hook_retry_delay: float = 0.5,
+        foreground_poll_interval: float = 1.0,
+    ):
         self._enable_hooks = bool(enable_hooks)
+        self._adce_stale_timeout = float(adce_stale_timeout)
+        self._clock = clock
+        self._hook_retry_delay = float(hook_retry_delay)
+        self._foreground_poll_interval = float(foreground_poll_interval)
+        self._last_adce_update_ts: float = 0.0
+
         self._listeners: List[Callable[[ContextSnapshot], None]] = []
         self._current_snapshot = ContextSnapshot()
         self._focus_queue: queue.Queue[int] = queue.Queue(maxsize=128)
         self._running = False
+        self._stop_event = threading.Event()
 
         self._hook_thread: Optional[threading.Thread] = None
         self._debouncer_thread: Optional[threading.Thread] = None
@@ -412,7 +426,14 @@ class DesktopContextProvider:
         """
         with self._lock:
             prev = self._current_snapshot
-            hwnd = prev.hwnd
+            if (
+                process_name
+                and prev.process_name
+                and process_name.lower() != prev.process_name.lower()
+            ):
+                hwnd = 0
+            else:
+                hwnd = prev.hwnd
             proc = process_name if process_name else prev.process_name
             title = window_title if window_title else prev.window_title
 
@@ -422,6 +443,7 @@ class DesktopContextProvider:
                     proc, title, hwnd = fg_proc, fg_title, fg_hwnd
 
             if is_connected:
+                self._last_adce_update_ts = self._clock()
                 zone = canonicalize_zone(semantic_zone)
                 if zone == SemanticZone.UNKNOWN and proc:
                     fallback = classify_process_zone(proc)
@@ -438,6 +460,7 @@ class DesktopContextProvider:
                     is_adce_connected=True,
                 )
             else:
+                self._last_adce_update_ts = 0.0
                 zone = classify_process_zone(proc) if proc else SemanticZone.UNKNOWN
                 new_snapshot = ContextSnapshot(
                     hwnd=hwnd,
@@ -461,6 +484,47 @@ class DesktopContextProvider:
             except Exception as ex:
                 _logger.debug("Error in context snapshot listener: %s", ex)
 
+    def _is_adce_stale(self) -> bool:
+        """Returns True if ADCE is connected but has exceeded the staleness timeout."""
+        if self._adce_stale_timeout <= 0 or self._last_adce_update_ts <= 0:
+            return False
+        return (self._clock() - self._last_adce_update_ts) > self._adce_stale_timeout
+
+    def _check_adce_staleness(self) -> bool:
+        """
+        Falls back to Win32 context when ADCE is marked connected but stops sending updates.
+        Returns True if a fallback transition occurred.
+        """
+        with self._lock:
+            prev = self._current_snapshot
+            if not prev.is_adce_connected or not self._is_adce_stale():
+                return False
+
+            zone = classify_process_zone(prev.process_name) if prev.process_name else SemanticZone.UNKNOWN
+            new_snapshot = ContextSnapshot(
+                hwnd=prev.hwnd,
+                process_name=prev.process_name,
+                window_title=prev.window_title,
+                semantic_zone=zone,
+                active_file="",
+                terminal_shell="",
+                is_adce_connected=False,
+            )
+            self._last_adce_update_ts = 0.0
+            self._current_snapshot = new_snapshot
+            listeners = list(self._listeners)
+
+        _logger.debug(
+            "ADCE telemetry exceeded %.1fs staleness timeout; falling back to Win32 context.",
+            self._adce_stale_timeout,
+        )
+        for cb in listeners:
+            try:
+                cb(new_snapshot)
+            except Exception as ex:
+                _logger.debug("Error in context snapshot listener: %s", ex)
+        return True
+
     def start(self) -> None:
         """Starts background Win32 message hook and focus debouncer loops."""
         if sys.platform != "win32" or not self._enable_hooks:
@@ -469,6 +533,7 @@ class DesktopContextProvider:
         with self._lock:
             if self._running:
                 return
+            self._stop_event.clear()
             self._running = True
 
             snap = self._current_snapshot
@@ -500,7 +565,7 @@ class DesktopContextProvider:
                 self._hook_thread.start()
 
     def _win_event_hook_loop(self) -> None:
-        """Pumps Win32 messages and captures EVENT_SYSTEM_FOREGROUND notifications."""
+        """Pumps Win32 messages and captures EVENT_SYSTEM_FOREGROUND with automatic recovery."""
         if not _user32 or not _kernel32 or not self._running:
             return
 
@@ -514,50 +579,73 @@ class DesktopContextProvider:
                     pass
 
         self._hook_proc = WINEVENTPROC(_on_win_event)
-        self._hook_handle = _user32.SetWinEventHook(
-            EVENT_SYSTEM_FOREGROUND,
-            EVENT_SYSTEM_FOREGROUND,
-            0,
-            self._hook_proc,
-            0,
-            0,
-            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-        )
 
-        if not self._hook_handle:
-            _logger.debug("SetWinEventHook returned NULL in DesktopContextProvider.")
-            return
-
-        msg = wintypes.MSG()
         while self._running:
-            res = _user32.GetMessageW(ctypes.byref(msg), 0, 0, 0)
-            if res <= 0:
-                break
-            _user32.TranslateMessage(ctypes.byref(msg))
-            _user32.DispatchMessageW(ctypes.byref(msg))
+            self._hook_handle = _user32.SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                0,
+                self._hook_proc,
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            )
 
-        if self._hook_handle:
+            if not self._hook_handle:
+                _logger.debug("SetWinEventHook returned NULL in DesktopContextProvider; retrying.")
+                if self._hook_retry_delay > 0:
+                    self._stop_event.wait(timeout=self._hook_retry_delay)
+                continue
+
+            msg = wintypes.MSG()
             try:
-                _user32.UnhookWinEvent(self._hook_handle)
-            except Exception:
-                pass
-            self._hook_handle = None
+                while self._running:
+                    res = _user32.GetMessageW(ctypes.byref(msg), 0, 0, 0)
+                    if res <= 0:
+                        break
+                    _user32.TranslateMessage(ctypes.byref(msg))
+                    _user32.DispatchMessageW(ctypes.byref(msg))
+            finally:
+                if self._hook_handle:
+                    try:
+                        _user32.UnhookWinEvent(self._hook_handle)
+                    except Exception:
+                        pass
+                    self._hook_handle = None
+
+            if self._running:
+                _logger.debug("WinEventHook message pump exited unexpectedly; re-registering hook.")
+                if self._hook_retry_delay > 0:
+                    self._stop_event.wait(timeout=self._hook_retry_delay)
 
     def _focus_debouncer_loop(self) -> None:
         """Processes foreground window focus changes with 40 ms trailing-edge debouncing."""
+        last_poll = self._clock()
         while self._running:
             try:
                 _ = self._focus_queue.get(timeout=0.1)
             except queue.Empty:
+                self._check_adce_staleness()
+                now = self._clock()
+                if (
+                    self._foreground_poll_interval > 0
+                    and (now - last_poll) >= self._foreground_poll_interval
+                ):
+                    last_poll = now
+                    proc, title, current_hwnd = _get_foreground_window_info()
+                    if current_hwnd and proc:
+                        self._handle_foreground_window_changed(current_hwnd, proc, title)
                 continue
 
-            time.sleep(0.040)
+            if self._stop_event.wait(timeout=0.040):
+                break
             while not self._focus_queue.empty():
                 try:
                     self._focus_queue.get_nowait()
                 except queue.Empty:
                     break
 
+            last_poll = self._clock()
             proc, title, current_hwnd = _get_foreground_window_info()
             if not current_hwnd or not proc:
                 continue
@@ -567,11 +655,18 @@ class DesktopContextProvider:
     def _handle_foreground_window_changed(self, hwnd: int, proc: str, title: str) -> None:
         with self._lock:
             prev = self._current_snapshot
-            if prev.hwnd == hwnd and prev.process_name == proc and prev.window_title == title:
+            stale = prev.is_adce_connected and self._is_adce_stale()
+
+            same_window = (
+                prev.hwnd == hwnd
+                and prev.process_name.lower() == proc.lower()
+                and prev.window_title == title
+            )
+            if same_window and not stale:
                 return
 
-            if prev.is_adce_connected:
-                if proc == prev.process_name:
+            if prev.is_adce_connected and not stale:
+                if proc.lower() == prev.process_name.lower():
                     zone = prev.semantic_zone
                     active_file = prev.active_file
                     shell = prev.terminal_shell
@@ -581,6 +676,8 @@ class DesktopContextProvider:
                     shell = ""
                 is_connected = True
             else:
+                if stale:
+                    self._last_adce_update_ts = 0.0
                 zone = classify_process_zone(proc)
                 active_file = ""
                 shell = ""
@@ -595,6 +692,8 @@ class DesktopContextProvider:
                 terminal_shell=shell,
                 is_adce_connected=is_connected,
             )
+            if new_snapshot == prev:
+                return
             self._current_snapshot = new_snapshot
             listeners = list(self._listeners)
 
@@ -607,6 +706,7 @@ class DesktopContextProvider:
     def stop(self) -> None:
         """Stops background threads and releases Win32 hooks."""
         self._running = False
+        self._stop_event.set()
         if self._hook_thread_id and _user32:
             try:
                 _user32.PostThreadMessageW(self._hook_thread_id, WM_QUIT, 0, 0)
