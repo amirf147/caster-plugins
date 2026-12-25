@@ -7,11 +7,18 @@ Supports isolated TOML parsing and manifest reconciliation with per-directory fa
 """
 
 import logging
-import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import tomlkit
+
+try:
+    from plugins.common.paths import resolve_plugins_dir
+except ImportError:
+    try:
+        from ...common.paths import resolve_plugins_dir
+    except ImportError:
+        from caster_user_content.plugins.common.paths import resolve_plugins_dir
 
 try:
     import tomllib
@@ -49,21 +56,9 @@ def resolve_default_search_dirs() -> List[Path]:
     dirs: List[Path] = []
 
     # 1. Caster user content plugins directory
-    user_dir_env = os.environ.get("CASTER_USER_DIR")
-    if user_dir_env:
-        cand_user = Path(user_dir_env).resolve() / "caster_user_content" / "plugins"
-        if cand_user.exists() and cand_user.is_dir() and cand_user not in dirs:
-            dirs.append(cand_user)
-
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        cand_appdata = Path(local_app_data).resolve() / "caster" / "caster_user_content" / "plugins"
-        if cand_appdata.exists() and cand_appdata.is_dir() and cand_appdata not in dirs:
-            dirs.append(cand_appdata)
-
-    home_caster = Path.home() / ".caster" / "caster_user_content" / "plugins"
-    if home_caster.exists() and home_caster.is_dir() and home_caster not in dirs:
-        dirs.append(home_caster.resolve())
+    user_plugins = resolve_plugins_dir()
+    if user_plugins.exists() and user_plugins.is_dir():
+        dirs.append(user_plugins)
 
     # 2. Local development repository plugins directory
     repo_plugins = Path(__file__).resolve().parents[2]

@@ -7,25 +7,27 @@ Thread-safe, atomic persistence store for plugin configuration parameters.
 
 import json
 import logging
-import os
 from pathlib import Path
-import tempfile
 import threading
 from typing import Any, Dict, Optional, Union
+
+try:
+    from plugins.common.paths import atomic_write_text, resolve_user_dir
+except ImportError:
+    try:
+        from ...common.paths import atomic_write_text, resolve_user_dir
+    except ImportError:
+        from caster_user_content.plugins.common.paths import (
+            atomic_write_text,
+            resolve_user_dir,
+        )
 
 from .options import OptionDefinition, validate_and_coerce
 from .storage import SettingsTomlStore
 
 _logger = logging.getLogger("caster.plugins.plugin_manager.config_store")
 
-
-class CasterTomlConfigStore(SettingsTomlStore):
-    """
-    Manages loading, validating, and saving per-plugin configuration parameters
-    directly within Caster's settings.toml file under [plugins.<name>].
-    Subclasses unified SettingsTomlStore.
-    """
-    pass
+CasterTomlConfigStore = SettingsTomlStore
 
 
 class LocalJsonConfigStore:
@@ -35,8 +37,7 @@ class LocalJsonConfigStore:
 
     def __init__(self, file_path: Optional[Union[str, Path]] = None):
         if file_path is None:
-            caster_user_dir = Path.home() / ".caster"
-            self._path = caster_user_dir / "plugin_configs.json"
+            self._path = resolve_user_dir() / "plugin_configs.json"
         else:
             self._path = Path(file_path).resolve()
 
@@ -128,32 +129,11 @@ class LocalJsonConfigStore:
             return self.get_plugin_config(plugin_name, definitions)
 
     def _flush_to_disk(self):
-        parent_dir = self._path.parent
-        parent_dir.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(self._cached_configs, indent=2, sort_keys=True)
-        temp_file = None
         try:
-            temp_file = tempfile.NamedTemporaryFile(
-                mode="w",
-                dir=str(parent_dir),
-                delete=False,
-                encoding="utf-8",
-                prefix="plugin_configs_",
-                suffix=".tmp",
-            )
-            temp_file.write(payload)
-            temp_file.flush()
-            os.fsync(temp_file.fileno())
-            temp_file.close()
-
-            os.replace(temp_file.name, str(self._path))
+            atomic_write_text(self._path, payload, prefix="plugin_configs_")
         except Exception as ex:
             _logger.error("Failed to atomically save plugin configs to %s: %s", self._path, ex)
-            if temp_file and os.path.exists(temp_file.name):
-                try:
-                    os.remove(temp_file.name)
-                except OSError:
-                    pass
             raise
 
 

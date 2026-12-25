@@ -9,17 +9,10 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, Optional, Set
 
-try:
-    from PySide2 import QtCore, QtGui, QtWidgets
-except ImportError:
-    try:
-        from PyQt5 import QtCore, QtGui, QtWidgets
-    except ImportError:
-        from castervoice.lib.qt import QtCore, QtGui, QtWidgets
-
 from ..core.ipc_client import PluginManagerIpcClient
 from ..core.models import PluginHealthState, PluginRecord
 from ..core.registry import PluginRegistry
+from .qt_compat import QtCore, QtGui, QtWidgets
 from .theme import get_stylesheet
 from .widgets.detail_pane import DetailPane
 from .widgets.plugin_row import PluginRowWidget

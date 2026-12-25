@@ -8,13 +8,31 @@ Thread-safe, atomic persistence storage adapters for plugin states and settings.
 import abc
 import json
 import logging
-import os
 from pathlib import Path
-import tempfile
 import threading
 from typing import Any, Dict, Optional, Union
 
 import tomlkit
+
+try:
+    from plugins.common.paths import (
+        atomic_write_text,
+        resolve_settings_path,
+        resolve_user_dir,
+    )
+except ImportError:
+    try:
+        from ...common.paths import (
+            atomic_write_text,
+            resolve_settings_path,
+            resolve_user_dir,
+        )
+    except ImportError:
+        from caster_user_content.plugins.common.paths import (
+            atomic_write_text,
+            resolve_settings_path,
+            resolve_user_dir,
+        )
 
 from .options import OptionDefinition, validate_and_coerce
 
@@ -25,26 +43,7 @@ def resolve_caster_settings_path(file_path: Optional[Union[str, Path]] = None) -
     """
     Resolves authoritative path to Caster settings.toml across execution environments.
     """
-    if file_path is not None:
-        return Path(file_path).resolve()
-
-    try:
-        from castervoice.lib import settings
-        fn = settings.get_filename()
-        if fn:
-            return Path(fn).resolve()
-    except Exception:
-        pass
-
-    user_dir_env = os.environ.get("CASTER_USER_DIR")
-    if user_dir_env:
-        return Path(user_dir_env).resolve() / "settings" / "settings.toml"
-
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        return (Path(local_app_data) / "caster" / "settings" / "settings.toml").resolve()
-
-    return (Path.home() / ".caster" / "settings" / "settings.toml").resolve()
+    return resolve_settings_path(file_path=file_path)
 
 
 class StateStorageAdapter(abc.ABC):
@@ -106,32 +105,11 @@ class SettingsTomlStore(StateStorageAdapter):
 
     def _atomic_write(self, doc: tomlkit.TOMLDocument):
         """Atomically saves the TOML document to disk."""
-        parent_dir = self._path.parent
-        parent_dir.mkdir(parents=True, exist_ok=True)
         payload = tomlkit.dumps(doc)
-        temp_file = None
         try:
-            temp_file = tempfile.NamedTemporaryFile(
-                mode="w",
-                dir=str(parent_dir),
-                delete=False,
-                encoding="utf-8",
-                prefix="settings_",
-                suffix=".tmp",
-            )
-            temp_file.write(payload)
-            temp_file.flush()
-            os.fsync(temp_file.fileno())
-            temp_file.close()
-
-            os.replace(temp_file.name, str(self._path))
+            atomic_write_text(self._path, payload, prefix="settings_")
         except Exception as ex:
             _logger.error("Failed to atomically save TOML to %s: %s", self._path, ex)
-            if temp_file and os.path.exists(temp_file.name):
-                try:
-                    os.remove(temp_file.name)
-                except OSError:
-                    pass
             raise
 
     def load_state(self) -> Dict[str, bool]:
@@ -270,12 +248,7 @@ class SettingsTomlStore(StateStorageAdapter):
             return self.get_plugin_config(plugin_name, definitions)
 
 
-class CasterTomlStateAdapter(SettingsTomlStore):
-    """
-    Format-preserving TOML state storage adapter operating directly on Caster settings.toml.
-    Subclasses unified SettingsTomlStore.
-    """
-    pass
+CasterTomlStateAdapter = SettingsTomlStore
 
 
 class LocalJsonStateAdapter(StateStorageAdapter):
@@ -285,8 +258,7 @@ class LocalJsonStateAdapter(StateStorageAdapter):
 
     def __init__(self, file_path: Optional[Union[str, Path]] = None):
         if file_path is None:
-            caster_user_dir = Path.home() / ".caster"
-            self._path = caster_user_dir / "plugin_states.json"
+            self._path = resolve_user_dir() / "plugin_states.json"
         else:
             self._path = Path(file_path).resolve()
 
@@ -320,33 +292,10 @@ class LocalJsonStateAdapter(StateStorageAdapter):
         then replaces target file.
         """
         with self._lock:
-            parent_dir = self._path.parent
-            parent_dir.mkdir(parents=True, exist_ok=True)
-
             clean_state = {str(k): bool(v) for k, v in state.items()}
             payload = json.dumps(clean_state, indent=2, sort_keys=True)
-
-            temp_file = None
             try:
-                temp_file = tempfile.NamedTemporaryFile(
-                    mode="w",
-                    dir=str(parent_dir),
-                    delete=False,
-                    encoding="utf-8",
-                    prefix="plugin_states_",
-                    suffix=".tmp",
-                )
-                temp_file.write(payload)
-                temp_file.flush()
-                os.fsync(temp_file.fileno())
-                temp_file.close()
-
-                os.replace(temp_file.name, str(self._path))
+                atomic_write_text(self._path, payload, prefix="plugin_states_")
             except Exception as ex:
                 _logger.error("Failed to atomically save plugin states to %s: %s", self._path, ex)
-                if temp_file and os.path.exists(temp_file.name):
-                    try:
-                        os.remove(temp_file.name)
-                    except OSError:
-                        pass
                 raise

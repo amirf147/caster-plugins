@@ -8,15 +8,8 @@ Standalone launcher and lifecycle coordinator for Caster Plugin Manager GUI.
 import sys
 from typing import Optional
 
-try:
-    from PySide2 import QtWidgets
-except ImportError:
-    try:
-        from PyQt5 import QtWidgets
-    except ImportError:
-        from castervoice.lib.qt import QtWidgets
-
 from ..core.registry import PluginRegistry
+from .qt_compat import QtWidgets
 from .window import PluginManagerWindow
 
 

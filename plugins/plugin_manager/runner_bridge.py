@@ -14,6 +14,14 @@ import subprocess
 import sys
 from typing import Optional
 
+try:
+    from plugins.common.paths import resolve_data_dir
+except ImportError:
+    try:
+        from ..common.paths import resolve_data_dir
+    except ImportError:
+        from caster_user_content.plugins.common.paths import resolve_data_dir
+
 _logger = logging.getLogger("caster.plugins.plugin_manager.runner_bridge")
 
 _active_process: Optional[subprocess.Popen] = None
@@ -56,11 +64,9 @@ def bring_window_to_front(window_title: str = "Caster Plugin Manager") -> bool:
 def _get_log_file() -> Optional[Path]:
     """Resolves log filepath for child process diagnostic output."""
     try:
-        local_app_data = os.environ.get("LOCALAPPDATA", "")
-        if local_app_data:
-            log_dir = Path(local_app_data) / "caster" / "data"
-            log_dir.mkdir(parents=True, exist_ok=True)
-            return log_dir / "plugin_manager_gui.log"
+        log_dir = resolve_data_dir()
+        log_dir.mkdir(parents=True, exist_ok=True)
+        return log_dir / "plugin_manager_gui.log"
     except Exception:
         pass
     return None

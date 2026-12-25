@@ -12,10 +12,14 @@ rules.toml configuration and Dragonfly FuncContext predicates.
 
 import ast
 import logging
-import os
 import sys
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Union
+
+from .paths import (
+    resolve_rules_config_path as _resolve_rules_config_path,
+    resolve_user_dir,
+)
 
 _logger = logging.getLogger("caster.plugins.common.context_resolver")
 
@@ -141,31 +145,10 @@ def _eval_ast_value(val_node):
 
 
 def resolve_caster_user_dir() -> Optional[Path]:
-    """Resolves Caster user directory across settings, env vars, OS standards, and fallbacks."""
-    try:
-        from castervoice.lib import settings
-
-        if getattr(settings, "SETTINGS", None) and "paths" in settings.SETTINGS:
-            p = settings.SETTINGS["paths"].get("USER_DIR")
-            if p and Path(p).exists():
-                return Path(p)
-    except Exception:
-        pass
-
-    env_dir = os.environ.get("CASTER_USER_DIR")
-    if env_dir and Path(env_dir).exists():
-        return Path(env_dir)
-
-    if os.name == "nt":
-        local_app = os.environ.get("LOCALAPPDATA")
-        if local_app:
-            p = Path(local_app) / "caster"
-            if p.exists():
-                return p
-    else:
-        p = Path.home() / ".caster"
-        if p.exists():
-            return p
+    """Resolves an existing Caster user directory across shared paths and parent fallbacks."""
+    candidate = resolve_user_dir()
+    if candidate.exists():
+        return candidate
 
     cur = Path(__file__).resolve()
     for parent in cur.parents:
@@ -176,32 +159,15 @@ def resolve_caster_user_dir() -> Optional[Path]:
 
 
 def resolve_rules_config_path(user_dir: Optional[Path] = None) -> Optional[Path]:
-    """Resolves rules.toml path across settings, user dir, and relative fallbacks."""
-    try:
-        from castervoice.lib import settings
+    """Resolves an existing rules.toml path across settings, user dir, and relative fallbacks."""
+    if user_dir is not None:
+        candidate = _resolve_rules_config_path(user_dir=user_dir)
+        if candidate.exists():
+            return candidate
 
-        if getattr(settings, "SETTINGS", None) and "paths" in settings.SETTINGS:
-            cfg_path = settings.SETTINGS["paths"].get("RULES_CONFIG_PATH")
-            if cfg_path and Path(cfg_path).exists():
-                return Path(cfg_path)
-    except Exception:
-        pass
-
-    if user_dir:
-        p = user_dir / "settings" / "rules.toml"
-        if p.exists():
-            return p
-
-    if os.name == "nt":
-        local_app = os.environ.get("LOCALAPPDATA")
-        if local_app:
-            p = Path(local_app) / "caster" / "settings" / "rules.toml"
-            if p.exists():
-                return p
-    else:
-        p = Path.home() / ".caster" / "settings" / "rules.toml"
-        if p.exists():
-            return p
+    default_candidate = _resolve_rules_config_path()
+    if default_candidate.exists():
+        return default_candidate
 
     cur = Path(__file__).resolve()
     for parent in cur.parents:
@@ -225,16 +191,9 @@ def resolve_rule_search_dirs(user_dir: Optional[Path] = None) -> List[Path]:
         _add_dir(user_dir / "rules")
 
     if not search_dirs:
-        if os.name == "nt":
-            local_app = os.environ.get("LOCALAPPDATA")
-            if local_app:
-                base = Path(local_app) / "caster"
-                _add_dir(base / "caster_user_content" / "rules")
-                _add_dir(base / "rules")
-        else:
-            base = Path.home() / ".caster"
-            _add_dir(base / "caster_user_content" / "rules")
-            _add_dir(base / "rules")
+        base = resolve_user_dir()
+        _add_dir(base / "caster_user_content" / "rules")
+        _add_dir(base / "rules")
 
     try:
         from castervoice.lib import settings

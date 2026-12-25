@@ -50,3 +50,48 @@ class PluginBase(object):
         Returns a list of Dragonfly Rule classes or (RuleClass, RuleDetails) tuples.
         """
         return []
+
+
+def unregister_printer_handler(handler) -> bool:
+    """
+    Safely unregisters a message handler from Caster's delegating printer pipeline.
+
+    Prefers ``unregister_handler()`` when exposed by the host Caster runtime,
+    falling back to direct ``_handlers`` removal on older builds.
+    """
+    if handler is None:
+        return False
+
+    try:
+        from castervoice.lib import printer
+    except ImportError:
+        return False
+
+    if not hasattr(printer, "get_delegating_handler"):
+        return False
+
+    try:
+        dh = printer.get_delegating_handler()
+    except Exception:
+        return False
+
+    if dh is None:
+        return False
+
+    if hasattr(dh, "unregister_handler"):
+        try:
+            dh.unregister_handler(handler)
+            return True
+        except Exception:
+            return False
+
+    handlers = getattr(dh, "_handlers", None)
+    if handlers is not None:
+        try:
+            if handler in handlers:
+                handlers.remove(handler)
+                return True
+        except Exception:
+            return False
+
+    return False

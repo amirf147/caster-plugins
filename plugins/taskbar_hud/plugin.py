@@ -21,6 +21,14 @@ except ImportError:
         from ..common.plugin_base import PluginBase
 
 try:
+    from plugins.common.plugin_base import unregister_printer_handler
+except ImportError:
+    try:
+        from ..common.plugin_base import unregister_printer_handler
+    except ImportError:
+        from caster_user_content.plugins.common.plugin_base import unregister_printer_handler
+
+try:
     from plugins.common.desktop_context import DesktopContextProvider
 except ImportError:
     try:
@@ -152,15 +160,7 @@ class TaskbarHudPlugin(PluginBase):
         if self._bridge:
             self._bridge.stop()
         if self._print_handler:
-            dh = printer.get_delegating_handler()
-            if hasattr(dh, "unregister_handler"):
-                dh.unregister_handler(self._print_handler)
-            elif hasattr(dh, "_handlers"):
-                try:
-                    if self._print_handler in dh._handlers:
-                        dh._handlers.remove(self._print_handler)
-                except Exception:
-                    pass
+            unregister_printer_handler(self._print_handler)
             self._print_handler = None
         if self._nexus and hasattr(self._nexus, "engine_modes_manager") and self._nexus.engine_modes_manager:
             try:

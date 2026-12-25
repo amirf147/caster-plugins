@@ -5,7 +5,15 @@
 Shared common utilities, plugin base classes, and context resolvers for Caster plugins.
 """
 
-from .plugin_base import PluginBase
+from .plugin_base import PluginBase, unregister_printer_handler
+from .paths import (
+    atomic_write_text,
+    resolve_data_dir,
+    resolve_plugins_dir,
+    resolve_rules_config_path,
+    resolve_settings_path,
+    resolve_user_dir,
+)
 from .named_pipe import (
     NamedPipeTransport,
     LengthPrefixedFraming,
@@ -25,6 +33,13 @@ from .desktop_context import (
 
 __all__ = [
     "PluginBase",
+    "unregister_printer_handler",
+    "atomic_write_text",
+    "resolve_data_dir",
+    "resolve_plugins_dir",
+    "resolve_rules_config_path",
+    "resolve_settings_path",
+    "resolve_user_dir",
     "NamedPipeTransport",
     "LengthPrefixedFraming",
     "NdjsonFraming",

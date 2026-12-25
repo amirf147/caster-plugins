@@ -13,6 +13,17 @@ from pathlib import Path
 import shutil
 from typing import Any, Dict, List, Optional, Set, Union
 
+try:
+    from plugins.common.paths import resolve_plugins_dir, resolve_settings_path
+except ImportError:
+    try:
+        from ...common.paths import resolve_plugins_dir, resolve_settings_path
+    except ImportError:
+        from caster_user_content.plugins.common.paths import (
+            resolve_plugins_dir,
+            resolve_settings_path,
+        )
+
 _logger = logging.getLogger("caster.plugins.plugin_manager.sync")
 
 # File patterns to exclude from synchronization
@@ -54,15 +65,7 @@ def should_ignore(path: Path) -> bool:
 
 def resolve_default_target_dir() -> Path:
     """Resolves the standard destination directory in Caster user space."""
-    user_dir_env = os.environ.get("CASTER_USER_DIR")
-    if user_dir_env:
-        return Path(user_dir_env).resolve() / "caster_user_content" / "plugins"
-
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        return Path(local_app_data).resolve() / "caster" / "caster_user_content" / "plugins"
-
-    return Path.home() / ".caster" / "caster_user_content" / "plugins"
+    return resolve_plugins_dir()
 
 
 class PluginSyncEngine:
@@ -110,8 +113,7 @@ class PluginSyncEngine:
 
         # 2. Local registry path in settings.toml
         try:
-            from .storage import resolve_caster_settings_path
-            settings_path = resolve_caster_settings_path()
+            settings_path = resolve_settings_path()
             if settings_path.exists():
                 import tomlkit
                 with open(settings_path, "r", encoding="utf-8") as f:

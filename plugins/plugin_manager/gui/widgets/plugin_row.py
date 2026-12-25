@@ -7,19 +7,8 @@ List item row widget representing a single plugin with status badge and toggle s
 
 from typing import Optional
 
-try:
-    from PySide2 import QtCore, QtWidgets
-    from PySide2.QtCore import Signal
-except ImportError:
-    try:
-        from PyQt5 import QtCore, QtWidgets
-        from PyQt5.QtCore import pyqtSignal as Signal
-    except ImportError:
-        from castervoice.lib.qt import QtCore, QtWidgets
-
-        Signal = getattr(QtCore, "Signal", getattr(QtCore, "pyqtSignal", None))
-
 from ...core.models import PluginHealthState, PluginRecord
+from ..qt_compat import QtCore, QtWidgets, Signal
 from ..theme import (
     COLOR_TEXT_MUTED,
     COLOR_TEXT_PRIMARY,

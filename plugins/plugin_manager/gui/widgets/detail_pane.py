@@ -10,15 +10,8 @@ import subprocess
 import sys
 from typing import Optional
 
-try:
-    from PySide2 import QtCore, QtWidgets
-except ImportError:
-    try:
-        from PyQt5 import QtCore, QtWidgets
-    except ImportError:
-        from castervoice.lib.qt import QtCore, QtWidgets
-
 from ...core.models import PluginRecord
+from ..qt_compat import QtCore, QtWidgets
 from ..theme import (
     COLOR_BORDER,
     COLOR_HEALTH_ERROR,
