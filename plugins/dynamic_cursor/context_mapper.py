@@ -31,23 +31,14 @@ except ImportError:
             canonicalize_zone,
         )
     except ImportError:
-        from enum import Enum
-
-        class SemanticZone(str, Enum):
-            EDITOR = "editor"
-            TERMINAL = "terminal"
-            DOCUMENT = "document"
-            WEB = "web"
-            CHAT = "chat"
-            UNKNOWN = "unknown"
-
-        def canonicalize_zone(raw):
-            return str(raw or "").lower()
-
-        BROWSER_PROCESS_NAMES = frozenset(["firefox", "chrome", "msedge", "waterfox"])
-        IDE_PROCESS_NAMES = frozenset(["code", "cursor", "antigravity"])
-        TERMINAL_PROCESS_NAMES = frozenset(["windowsterminal", "pwsh", "cmd"])
-        WRITING_PROCESS_NAMES = frozenset(["notepad", "winword", "obsidian"])
+        from caster_user_content.plugins.common.desktop_context import (
+            BROWSER_PROCESS_NAMES,
+            IDE_PROCESS_NAMES,
+            TERMINAL_PROCESS_NAMES,
+            WRITING_PROCESS_NAMES,
+            SemanticZone,
+            canonicalize_zone,
+        )
 
 __all__ = [
     "BROWSER_PROCESS_NAMES",

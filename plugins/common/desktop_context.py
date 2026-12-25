@@ -98,7 +98,7 @@ else:
     _kernel32 = None
     WINEVENTPROC = None
 
-_SHELL_EXCLUDED_CLASSES = frozenset(
+SHELL_EXCLUDED_CLASSES = frozenset(
     [
         "XamlExplorerHostIslandWindow",
         "TaskSwitcherWnd",
@@ -110,6 +110,8 @@ _SHELL_EXCLUDED_CLASSES = frozenset(
         "DV2ControlHost",
     ]
 )
+
+_SHELL_EXCLUDED_CLASSES = SHELL_EXCLUDED_CLASSES
 
 BROWSER_PROCESS_NAMES = frozenset(
     [
@@ -278,7 +280,7 @@ def _get_foreground_window_info(target_hwnd: Optional[int] = None) -> Tuple[str,
         # Exclude shell desktop and taskbar classes
         class_buf = ctypes.create_unicode_buffer(256)
         if _user32.GetClassNameW(hwnd, class_buf, 256):
-            if class_buf.value in _SHELL_EXCLUDED_CLASSES:
+            if class_buf.value in SHELL_EXCLUDED_CLASSES:
                 return "", "", 0
 
         # Window title retrieval

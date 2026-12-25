@@ -25,6 +25,7 @@ from castervoice.lib import printer
 try:
     from plugins.common.desktop_context import (
         DesktopContextProvider,
+        IDE_PROCESS_NAMES,
         SemanticZone,
         canonicalize_zone,
     )
@@ -32,34 +33,19 @@ except ImportError:
     try:
         from ..common.desktop_context import (
             DesktopContextProvider,
+            IDE_PROCESS_NAMES,
             SemanticZone,
             canonicalize_zone,
         )
     except ImportError:
-        DesktopContextProvider = None
-        SemanticZone = None
-        canonicalize_zone = None
+        from caster_user_content.plugins.common.desktop_context import (
+            DesktopContextProvider,
+            IDE_PROCESS_NAMES,
+            SemanticZone,
+            canonicalize_zone,
+        )
 
 _logger = logging.getLogger("caster.plugins.adce")
-
-IDE_PROCESS_NAMES = frozenset([
-    "code",
-    "cursor",
-    "windsurf",
-    "vscodium",
-    "antigravity",
-    "antigravity ide",
-    "code - oss",
-    "devenv",
-    "pycharm64",
-    "idea64",
-    "clion64",
-    "rider64",
-    "sublime_text",
-    "zed",
-    "nvim",
-    "vim",
-])
 
 
 class AdceBridgeClient(object):
@@ -426,23 +412,6 @@ class AdceBridgeClient(object):
     def get_current_terminal_shell(self) -> str:
         return self._current_terminal_shell
 
-    _ZONE_SYNONYMS = {
-        "2": "terminal",
-        "1": "editorbuffer",
-        "11": "chatprompt",
-        "6": "webdocument",
-        "integratedterminal": "terminal",
-        "terminal": "terminal",
-        "editorcodebuffer": "editorbuffer",
-        "editorbuffer": "editorbuffer",
-        "gitcommitbox": "gitcommitbox",
-        "chatassistant": "chatconversation",
-        "chatconversation": "chatconversation",
-        "chatprompt": "chatprompt",
-        "documentcontent": "webdocument",
-        "webdocument": "webdocument",
-    }
-
     _GIT_COMMIT_ZONES = frozenset({"gitcommitbox", "gitcommit", "18"})
 
     @staticmethod
@@ -460,11 +429,10 @@ class AdceBridgeClient(object):
     @classmethod
     def _canonicalize_zone(cls, zone_str: str) -> str:
         norm = cls._normalize_raw_zone(zone_str)
-        if canonicalize_zone and SemanticZone:
-            canon = canonicalize_zone(norm)
-            if canon != SemanticZone.UNKNOWN:
-                return canon
-        return cls._ZONE_SYNONYMS.get(norm, norm)
+        canon = canonicalize_zone(norm)
+        if canon != SemanticZone.UNKNOWN:
+            return canon
+        return norm
 
     def is_zone(self, target_zone: str, app_names=None) -> bool:
         if app_names is not None:
@@ -481,13 +449,11 @@ class AdceBridgeClient(object):
 
     def is_ide_terminal(self) -> bool:
         """Predicate checking if focus is currently in an integrated IDE terminal."""
-        zone = self._canonicalize_zone(self._current_zone)
-        return self._is_ide_process() and zone in ("terminal", "integratedterminal", "2")
+        return self._is_ide_process() and self._canonicalize_zone(self._current_zone) == SemanticZone.TERMINAL
 
     def is_ide_editor(self) -> bool:
         """Predicate checking if focus is currently in a code editor buffer."""
-        zone = self._canonicalize_zone(self._current_zone)
-        return self._is_ide_process() and zone in ("editor", "editorbuffer", "editorcodebuffer", "1")
+        return self._is_ide_process() and self._canonicalize_zone(self._current_zone) == SemanticZone.EDITOR
 
     def is_ide_git_commit(self) -> bool:
         """Predicate checking if focus is in a Git commit message box."""

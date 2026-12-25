@@ -386,5 +386,60 @@ class TestUnregisterPrinterHandler(unittest.TestCase):
                 self.assertFalse(unregister_printer_handler(object()))
 
 
+class TestDeduplicatedConstantsAndContracts(unittest.TestCase):
+    """Verifies shared process lists, shell exclusions, zone canonicalization, and PluginBase."""
+
+    def test_process_lists_and_shell_exclusions_share_canonical_objects(self):
+        from plugins.adce import client as adce_client
+        from plugins.common import context_resolver, desktop_context
+        from plugins.dynamic_cursor import context_mapper
+
+        self.assertIs(adce_client.IDE_PROCESS_NAMES, desktop_context.IDE_PROCESS_NAMES)
+        self.assertIs(context_mapper.IDE_PROCESS_NAMES, desktop_context.IDE_PROCESS_NAMES)
+        self.assertIs(context_mapper.BROWSER_PROCESS_NAMES, desktop_context.BROWSER_PROCESS_NAMES)
+        self.assertIs(context_mapper.TERMINAL_PROCESS_NAMES, desktop_context.TERMINAL_PROCESS_NAMES)
+        self.assertIs(context_mapper.WRITING_PROCESS_NAMES, desktop_context.WRITING_PROCESS_NAMES)
+        self.assertIs(context_resolver.SHELL_EXCLUDED_CLASSES, desktop_context.SHELL_EXCLUDED_CLASSES)
+        self.assertIs(common_pkg.SHELL_EXCLUDED_CLASSES, desktop_context.SHELL_EXCLUDED_CLASSES)
+
+    def test_adce_client_delegates_zone_canonicalization_without_duplicate_table(self):
+        from plugins.adce.client import AdceBridgeClient
+        from plugins.common.desktop_context import SemanticZone
+
+        self.assertFalse(hasattr(AdceBridgeClient, "_ZONE_SYNONYMS"))
+
+        client = AdceBridgeClient()
+        client._current_process = "code"
+
+        client._current_zone = "IntegratedTerminal"
+        self.assertEqual(client._canonicalize_zone("IntegratedTerminal"), SemanticZone.TERMINAL)
+        self.assertTrue(client.is_ide_terminal())
+        self.assertTrue(client.is_zone("2"))
+
+        client._current_zone = "EditorCodeBuffer"
+        self.assertEqual(client._canonicalize_zone("EditorCodeBuffer"), SemanticZone.EDITOR)
+        self.assertTrue(client.is_ide_editor())
+        self.assertTrue(client.is_zone("1"))
+
+        client._current_zone = "GitCommitBox"
+        self.assertTrue(client.is_ide_git_commit())
+
+        client._current_zone = "Document"
+        self.assertFalse(client.is_ide_git_commit())
+
+        client._current_zone = "Custom_Panel"
+        self.assertTrue(client.is_zone("custompanel"))
+
+    def test_all_plugins_share_consistent_plugin_base(self):
+        from plugins.adce.plugin import AdcePlugin
+        from plugins.dynamic_cursor.plugin import DynamicCursorPlugin
+        from plugins.plugin_manager.plugin import PluginManagerPlugin
+        from plugins.taskbar_hud.plugin import TaskbarHudPlugin
+
+        self.assertIs(DynamicCursorPlugin.__bases__[0], AdcePlugin.__bases__[0])
+        self.assertIs(DynamicCursorPlugin.__bases__[0], TaskbarHudPlugin.__bases__[0])
+        self.assertIs(DynamicCursorPlugin.__bases__[0], PluginManagerPlugin.__bases__[0])
+
+
 if __name__ == "__main__":
     unittest.main()

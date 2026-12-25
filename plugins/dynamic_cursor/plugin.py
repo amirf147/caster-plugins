@@ -29,21 +29,7 @@ except ImportError:
         try:
             from ..common.plugin_base import PluginBase
         except ImportError:
-            class PluginBase:
-                def __init__(self):
-                    self._nexus = None
-                    self._config = None
-                    self.is_running = False
-
-                def initialize(self, nexus, config):
-                    self._nexus = nexus
-                    self._config = config
-
-                def start(self):
-                    self.is_running = True
-
-                def stop(self):
-                    self.is_running = False
+            from caster_user_content.plugins.common.plugin_base import PluginBase
 
 try:
     from plugins.common.plugin_base import unregister_printer_handler

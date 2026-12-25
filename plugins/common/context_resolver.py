@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Union
 
+from .desktop_context import SHELL_EXCLUDED_CLASSES
 from .paths import (
     resolve_rules_config_path as _resolve_rules_config_path,
     resolve_user_dir,
@@ -24,19 +25,6 @@ from .paths import (
 _logger = logging.getLogger("caster.plugins.common.context_resolver")
 
 _KNOWN_FUNCTION_CONTEXTS: Dict[str, Callable] = {}
-
-_SHELL_EXCLUDED_CLASSES = frozenset(
-    [
-        "XamlExplorerHostIslandWindow",
-        "TaskSwitcherWnd",
-        "Shell_TrayWnd",
-        "Shell_SecondaryTrayWnd",
-        "Progman",
-        "WorkerW",
-        "Windows.UI.Core.CoreWindow",
-        "DV2ControlHost",
-    ]
-)
 
 
 def _get_window_class_name(hwnd: int) -> str:
@@ -543,7 +531,7 @@ class RuleCatalog:
         if proc in self._proc_map:
             if proc == "explorer" and hwnd:
                 cls_name = _get_window_class_name(hwnd)
-                if cls_name in _SHELL_EXCLUDED_CLASSES:
+                if cls_name in SHELL_EXCLUDED_CLASSES:
                     # Shell infrastructure / Alt+Tab / Taskbar / Desktop: exclude folder explorer rules
                     pass
                 else:
