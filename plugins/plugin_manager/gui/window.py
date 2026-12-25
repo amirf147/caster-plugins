@@ -324,27 +324,69 @@ class PluginManagerWindow(QtWidgets.QDialog):
 
         try:
             engine = PluginSyncEngine(source_dir=source_dir, target_dir=target_dir)
-            results = engine.sync_all(dry_run=False, prune_stale=True)
+            pruned_orphans = engine.prune_orphaned_plugins(dry_run=False)
+            results = engine.sync_all(dry_run=False, prune_stale=True, prune_orphans=False)
 
             total_copied = sum(len(r["copied"]) for r in results.values())
             total_deleted = sum(len(r["deleted"]) for r in results.values())
+            total_bytecode = sum(len(r.get("pruned_bytecode", [])) for r in results.values())
+            linked_plugins = [name for name, r in results.items() if r.get("linked")]
+
+            # Trigger live IPC reload when Caster engine is connected
+            reload_status = "Live Caster reload: Skipped (Caster engine is offline)."
+            if self._ipc_client.is_connected():
+                try:
+                    reload_ok, reload_msg = self._ipc_client.reload_all()
+                    if reload_ok:
+                        detail = f" ({reload_msg})" if reload_msg else ""
+                        reload_status = f"Live Caster reload: Succeeded{detail}."
+                    else:
+                        detail = f" ({reload_msg})" if reload_msg else ""
+                        reload_status = f"Live Caster reload: Failed{detail}."
+                except Exception as reload_ex:
+                    _logger.warning("IPC reload_all failed after local sync: %s", reload_ex)
+                    reload_status = f"Live Caster reload: Failed ({reload_ex})."
 
             self.refresh_plugins()
 
-            if total_copied == 0 and total_deleted == 0:
-                QtWidgets.QMessageBox.information(
-                    self,
-                    "Update from Local",
+            has_changes = (
+                total_copied > 0
+                or total_deleted > 0
+                or total_bytecode > 0
+                or len(pruned_orphans) > 0
+            )
+
+            if not has_changes:
+                lines = [
                     f"All plugins are already up to date with local repository:\n{source_dir}",
-                )
+                ]
+                if linked_plugins:
+                    lines.append(f"Dev-linked plugins: {', '.join(sorted(linked_plugins))}")
+                lines.append(reload_status)
+                message = "\n\n".join(lines)
             else:
-                QtWidgets.QMessageBox.information(
-                    self,
-                    "Update from Local",
+                summary_lines = [
+                    f"Copied/Updated: {total_copied} file(s)",
+                    f"Pruned stale files: {total_deleted} file(s)",
+                    f"Pruned stale bytecode: {total_bytecode} file(s)",
+                ]
+                if pruned_orphans:
+                    summary_lines.append(
+                        f"Pruned orphaned plugins: {len(pruned_orphans)} ({', '.join(sorted(pruned_orphans))})"
+                    )
+                if linked_plugins:
+                    summary_lines.append(f"Dev-linked plugins: {', '.join(sorted(linked_plugins))}")
+                summary_lines.append(reload_status)
+                message = (
                     f"Successfully synchronized plugins from local repository:\n{source_dir}\n\n"
-                    f"Copied/Updated: {total_copied} file(s)\n"
-                    f"Pruned: {total_deleted} stale file(s)",
+                    + "\n".join(summary_lines)
                 )
+
+            QtWidgets.QMessageBox.information(
+                self,
+                "Update from Local",
+                message,
+            )
         except Exception as ex:
             _logger.exception("Error during local plugin sync:")
             QtWidgets.QMessageBox.critical(

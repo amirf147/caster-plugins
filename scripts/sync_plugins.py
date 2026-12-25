@@ -54,6 +54,11 @@ def main():
         help="Remove target plugin directories that no longer exist in source repository.",
     )
     parser.add_argument(
+        "--dev-link",
+        action="store_true",
+        help="Opt-in developer mode: link target plugin directories directly to source checkout via junctions/symlinks.",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Preview synchronization operations without modifying files on disk.",
@@ -85,11 +90,37 @@ def main():
     print(f"Target Directory: {engine.target_dir}")
     print()
 
-    # Default to --status if neither --sync nor --status is explicitly passed
-    if not args.sync or args.status:
+    # Default to --status if neither --sync, --dev-link, nor --status is explicitly passed
+    if (not args.sync and not args.dev_link) or args.status:
         all_drift = engine.get_all_drift()
         print(format_status_table(all_drift))
         print()
+
+    if args.dev_link:
+        mode_str = "[DRY RUN] " if args.dry_run else ""
+        if args.clean_orphans:
+            orphaned = engine.prune_orphaned_plugins(dry_run=args.dry_run)
+            if orphaned:
+                for name in orphaned:
+                    print(f"{mode_str}Pruned orphaned plugin directory: {name}")
+                print()
+
+        plugins_to_link = args.plugin if args.plugin else engine.discover_source_plugins()
+        if not plugins_to_link:
+            print("No plugins found to link.")
+            return
+
+        print(f"{mode_str}Linking {len(plugins_to_link)} plugin(s) in dev mode...")
+        for name in plugins_to_link:
+            try:
+                res = engine.link_plugin_dev(name, dry_run=args.dry_run)
+                print(f"  - {name:<18}: {res['status']} ({res['target']} -> {res['source']})")
+            except Exception as ex:
+                print(f"  - {name:<18}: ERROR ({ex})")
+
+        print()
+        print(f"{mode_str}Dev linking complete.")
+        return
 
     if args.sync:
         if args.clean_orphans:
@@ -111,16 +142,25 @@ def main():
         for name in plugins_to_sync:
             try:
                 res = engine.sync_plugin(name, dry_run=args.dry_run)
+                if res.get("linked"):
+                    print(f"  - {name:<18}: dev-linked (skipped file copy)")
+                    continue
                 copied = len(res["copied"])
                 deleted = len(res["deleted"])
+                pruned_pyc = len(res.get("pruned_bytecode", []))
                 unchanged = res["unchanged_count"]
-                print(f"  - {name:<18}: {copied} copied/updated, {deleted} removed, {unchanged} unchanged")
+                print(
+                    f"  - {name:<18}: {copied} copied/updated, {deleted} removed, "
+                    f"{pruned_pyc} stale bytecode pruned, {unchanged} unchanged"
+                )
                 if res["copied"]:
                     for f in res["copied"]:
                         print(f"      + {f}")
                 if res["deleted"]:
                     for f in res["deleted"]:
                         print(f"      - {f}")
+                for f in res.get("pruned_bytecode", []):
+                    print(f"      - {f}")
             except Exception as ex:
                 print(f"  - {name:<18}: ERROR ({ex})")
 

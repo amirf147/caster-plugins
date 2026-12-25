@@ -203,6 +203,157 @@ class TestPluginManagerGui(unittest.TestCase):
         window._settings_form.config_saved.emit("taskbar_hud", {"theme": "dark"})
         mock_ipc.reload_plugin.assert_called_once_with("taskbar_hud")
 
+    def test_update_from_local_prunes_orphans_cleans_pyc_and_triggers_ipc_reload(self):
+        """Verifies _on_update_from_local prunes orphans, cleans stale pyc, and reloads via IPC when connected."""
+        from unittest.mock import MagicMock, patch
+
+        src_dir = Path(self.tmp_dir.name) / "repo_plugins"
+        dst_dir = Path(self.tmp_dir.name) / "user_plugins"
+        src_dir.mkdir()
+        dst_dir.mkdir()
+
+        # Source plugin (updated)
+        src_plugin = src_dir / "dynamic_cursor"
+        src_plugin.mkdir()
+        (src_plugin / "metadata.toml").write_text(
+            'name = "dynamic_cursor"\nversion = "1.0.0"\ndescription = "Cursor"\n',
+            encoding="utf-8",
+        )
+        (src_plugin / "plugin.py").write_text("# updated\n", encoding="utf-8")
+
+        # Target has dynamic_cursor with stale printer_handler.py + stale .pyc, plus an orphan plugin
+        dst_plugin = dst_dir / "dynamic_cursor"
+        dst_plugin.mkdir()
+        (dst_plugin / "metadata.toml").write_text(
+            'name = "dynamic_cursor"\nversion = "1.0.0"\ndescription = "Cursor"\n',
+            encoding="utf-8",
+        )
+        (dst_plugin / "plugin.py").write_text("# old\n", encoding="utf-8")
+        (dst_plugin / "printer_handler.py").write_text("# stale\n", encoding="utf-8")
+        pycache = dst_plugin / "__pycache__"
+        pycache.mkdir()
+        (pycache / "printer_handler.cpython-310.pyc").write_bytes(b"stale")
+        (pycache / "plugin.cpython-310.pyc").write_bytes(b"valid")
+
+        orphan_dir = dst_dir / "legacy_hud"
+        orphan_dir.mkdir()
+        (orphan_dir / "plugin.py").write_text("# orphan\n", encoding="utf-8")
+
+        mock_ipc = MagicMock()
+        mock_ipc.is_connected.return_value = True
+        mock_ipc.get_running_plugins.return_value = {"dynamic_cursor"}
+        mock_ipc.reload_all.return_value = (True, "Reloaded 1 plugin")
+
+        registry = PluginRegistry(search_dirs=[dst_dir], storage=self.storage)
+        window = PluginManagerWindow(registry=registry, ipc_client=mock_ipc)
+
+        with patch(
+            "plugins.plugin_manager.core.sync.resolve_default_target_dir",
+            return_value=dst_dir,
+        ), patch.object(
+            window, "_resolve_local_source_dir", return_value=src_dir
+        ), patch.object(
+            QtWidgets.QMessageBox, "information"
+        ) as mock_info:
+            window._on_update_from_local()
+
+        self.assertFalse(orphan_dir.exists())
+        self.assertFalse((dst_plugin / "printer_handler.py").exists())
+        self.assertFalse((pycache / "printer_handler.cpython-310.pyc").exists())
+        self.assertTrue((pycache / "plugin.cpython-310.pyc").exists())
+
+        mock_ipc.reload_all.assert_called_once()
+        mock_info.assert_called_once()
+        info_text = mock_info.call_args[0][2]
+        self.assertIn("legacy_hud", info_text)
+        self.assertIn("Pruned stale bytecode: 1", info_text)
+        self.assertIn("Live Caster reload: Succeeded", info_text)
+        self.assertIn("dynamic_cursor", window._all_records)
+        self.assertNotIn("legacy_hud", window._all_records)
+
+    def test_update_from_local_offline_skips_ipc_reload_without_crashing(self):
+        """Verifies _on_update_from_local completes sync and orphan pruning cleanly when IPC is offline."""
+        from unittest.mock import MagicMock, patch
+
+        src_dir = Path(self.tmp_dir.name) / "repo_plugins_off"
+        dst_dir = Path(self.tmp_dir.name) / "user_plugins_off"
+        src_dir.mkdir()
+        dst_dir.mkdir()
+
+        src_plugin = src_dir / "adce"
+        src_plugin.mkdir()
+        (src_plugin / "metadata.toml").write_text(
+            'name = "adce"\nversion = "1.0.0"\ndescription = "ADCE"\n',
+            encoding="utf-8",
+        )
+        (src_plugin / "plugin.py").write_text("# adce\n", encoding="utf-8")
+
+        orphan_dir = dst_dir / "obsolete_plugin"
+        orphan_dir.mkdir()
+        (orphan_dir / "metadata.toml").write_text('name = "obsolete_plugin"\n', encoding="utf-8")
+
+        mock_ipc = MagicMock()
+        mock_ipc.is_connected.return_value = False
+
+        registry = PluginRegistry(search_dirs=[dst_dir], storage=self.storage)
+        window = PluginManagerWindow(registry=registry, ipc_client=mock_ipc)
+
+        with patch(
+            "plugins.plugin_manager.core.sync.resolve_default_target_dir",
+            return_value=dst_dir,
+        ), patch.object(
+            window, "_resolve_local_source_dir", return_value=src_dir
+        ), patch.object(
+            QtWidgets.QMessageBox, "information"
+        ) as mock_info:
+            window._on_update_from_local()
+
+        self.assertTrue((dst_dir / "adce" / "plugin.py").exists())
+        self.assertFalse(orphan_dir.exists())
+        mock_ipc.reload_all.assert_not_called()
+        mock_info.assert_called_once()
+        info_text = mock_info.call_args[0][2]
+        self.assertIn("Live Caster reload: Skipped", info_text)
+
+    def test_update_from_local_handles_ipc_reload_failure_gracefully(self):
+        """Verifies _on_update_from_local reports IPC reload errors without failing the sync."""
+        from unittest.mock import MagicMock, patch
+
+        src_dir = Path(self.tmp_dir.name) / "repo_plugins_err"
+        dst_dir = Path(self.tmp_dir.name) / "user_plugins_err"
+        src_dir.mkdir()
+        dst_dir.mkdir()
+
+        src_plugin = src_dir / "taskbar_hud"
+        src_plugin.mkdir()
+        (src_plugin / "metadata.toml").write_text(
+            'name = "taskbar_hud"\nversion = "1.1.0"\ndescription = "HUD"\n',
+            encoding="utf-8",
+        )
+
+        mock_ipc = MagicMock()
+        mock_ipc.is_connected.return_value = True
+        mock_ipc.get_running_plugins.return_value = set()
+        mock_ipc.reload_all.return_value = (False, "Engine busy")
+
+        registry = PluginRegistry(search_dirs=[dst_dir], storage=self.storage)
+        window = PluginManagerWindow(registry=registry, ipc_client=mock_ipc)
+
+        with patch(
+            "plugins.plugin_manager.core.sync.resolve_default_target_dir",
+            return_value=dst_dir,
+        ), patch.object(
+            window, "_resolve_local_source_dir", return_value=src_dir
+        ), patch.object(
+            QtWidgets.QMessageBox, "information"
+        ) as mock_info:
+            window._on_update_from_local()
+
+        mock_ipc.reload_all.assert_called_once()
+        mock_info.assert_called_once()
+        info_text = mock_info.call_args[0][2]
+        self.assertIn("Live Caster reload: Failed (Engine busy)", info_text)
+
 
 if __name__ == "__main__":
     unittest.main()

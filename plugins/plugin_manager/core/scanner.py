@@ -7,8 +7,9 @@ Supports isolated TOML parsing and manifest reconciliation with per-directory fa
 """
 
 import logging
+import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 import tomlkit
 
@@ -102,19 +103,49 @@ class PluginScanner:
     def scan_directory(self, base_dir: Path) -> Dict[str, PluginRecord]:
         """
         Scans a single directory for subfolders containing plugin metadata.
-        Faults in individual plugins are contained and do not interrupt the scan.
+        Faults in individual plugins, broken links, and circular junctions are
+        contained and do not interrupt the scan.
         """
         records: Dict[str, PluginRecord] = {}
-        if not base_dir.exists() or not base_dir.is_dir():
-            _logger.debug("Plugin search directory does not exist: %s", base_dir)
+        try:
+            if not base_dir.exists() or not base_dir.is_dir():
+                _logger.debug("Plugin search directory does not exist: %s", base_dir)
+                return records
+            resolved_base = os.path.normcase(os.path.realpath(str(base_dir)))
+            children = sorted(base_dir.iterdir())
+        except OSError as ex:
+            _logger.warning("Failed to inspect plugin directory %s: %s", base_dir, ex)
             return records
 
-        for child in sorted(base_dir.iterdir()):
-            if not child.is_dir() or child.name.startswith(".") or child.name.startswith("__"):
+        seen_real_children: Set[str] = set()
+        for child in children:
+            if child.name.startswith(".") or child.name.startswith("__"):
                 continue
 
-            metadata_file = child / "metadata.toml"
-            if metadata_file.exists():
+            try:
+                if not child.is_dir():
+                    continue
+                resolved_child = os.path.normcase(os.path.realpath(str(child)))
+                if resolved_child == resolved_base or resolved_base.startswith(
+                    resolved_child + os.sep
+                ):
+                    _logger.warning(
+                        "Skipping circular plugin directory link: %s -> %s",
+                        child,
+                        resolved_child,
+                    )
+                    continue
+                if resolved_child in seen_real_children:
+                    continue
+                seen_real_children.add(resolved_child)
+
+                metadata_file = child / "metadata.toml"
+                has_metadata = metadata_file.exists()
+            except OSError as ex:
+                _logger.warning("Skipping unreadable or broken plugin entry %s: %s", child, ex)
+                continue
+
+            if has_metadata:
                 name, record = self._parse_metadata_file(child, metadata_file)
                 records[name] = record
             else:
@@ -129,9 +160,19 @@ class PluginScanner:
         """
         Scans all configured search directories and returns aggregated records.
         Earlier search directories take precedence over later directories.
+        Deduplicates search directories that resolve to the same real filesystem path.
         """
         all_records: Dict[str, PluginRecord] = {}
+        seen_real_dirs: Set[str] = set()
         for search_dir in self._search_dirs:
+            try:
+                real_dir = os.path.normcase(os.path.realpath(str(search_dir)))
+            except OSError:
+                real_dir = os.path.normcase(str(search_dir))
+            if real_dir in seen_real_dirs:
+                continue
+            seen_real_dirs.add(real_dir)
+
             dir_records = self.scan_directory(search_dir)
             for name, record in dir_records.items():
                 if name not in all_records:

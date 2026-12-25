@@ -189,6 +189,56 @@ platforms = ["windows"]
             self.assertEqual(rec.metadata.description, "Discovered via ManifestResolver")
             self.assertEqual(rec.metadata.author, "Manifest Author")
 
+    def test_scanner_handles_valid_broken_and_circular_dev_links(self):
+        """Verifies PluginScanner traverses valid junctions and safely skips broken/circular links."""
+        from plugins.plugin_manager.core.sync import (
+            PluginSyncEngine,
+            _create_dev_link,
+            safe_remove_link_or_dir,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            base = Path(tmp_dir)
+            src_root = base / "src_plugins"
+            dst_root = base / "dst_plugins"
+            src_root.mkdir()
+            dst_root.mkdir()
+
+            # 1. Valid linked plugin
+            valid_src = src_root / "linked_plugin"
+            valid_src.mkdir()
+            (valid_src / "metadata.toml").write_text(
+                'name = "linked_plugin"\nversion = "1.2.0"\ndescription = "Linked"\n',
+                encoding="utf-8",
+            )
+            engine = PluginSyncEngine(source_dir=src_root, target_dir=dst_root)
+            engine.link_plugin_dev("linked_plugin")
+
+            # 2. Broken link (target deleted after link creation)
+            ephemeral_target = base / "deleted_target"
+            ephemeral_target.mkdir()
+            broken_link = dst_root / "broken_plugin"
+            _create_dev_link(broken_link, ephemeral_target)
+            ephemeral_target.rmdir()
+
+            # 3. Circular link pointing back to dst_root itself
+            circular_link = dst_root / "loop_plugin"
+            _create_dev_link(circular_link, dst_root)
+
+            try:
+                scanner = PluginScanner(search_dirs=[dst_root])
+                records = scanner.scan_all()
+
+                self.assertIn("linked_plugin", records)
+                self.assertEqual(records["linked_plugin"].metadata.version, "1.2.0")
+                self.assertEqual(records["linked_plugin"].health, PluginHealthState.READY)
+                self.assertNotIn("broken_plugin", records)
+                self.assertNotIn("loop_plugin", records)
+            finally:
+                safe_remove_link_or_dir(dst_root / "linked_plugin")
+                safe_remove_link_or_dir(broken_link)
+                safe_remove_link_or_dir(circular_link)
+
 
 class TestPluginValidator(unittest.TestCase):
     """Tests for platform compatibility and dependency checking."""
