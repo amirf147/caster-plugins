@@ -224,6 +224,8 @@ class AdceBridgeClient(object):
                 active_file="",
                 terminal_shell="",
                 is_connected=False,
+                process_name=self._current_process,
+                window_title=self._current_title,
             )
             snap = provider.get_current_snapshot()
             self._current_process = snap.process_name or self._current_process

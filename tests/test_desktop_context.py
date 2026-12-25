@@ -118,7 +118,7 @@ class TestDesktopContextProviderLifecycle(unittest.TestCase):
     """Verifies singleton provider subscriptions, replay caching, and disconnect behavior."""
 
     def setUp(self):
-        DesktopContextProvider._reset_for_testing()
+        DesktopContextProvider._reset_for_testing(enable_hooks=False)
         self.provider = DesktopContextProvider.get_instance()
 
     def tearDown(self):
@@ -203,12 +203,75 @@ class TestDesktopContextProviderLifecycle(unittest.TestCase):
         # Fallback zone classified to editor for code rather than cleared to blank
         self.assertEqual(last_snap.semantic_zone, SemanticZone.EDITOR)
 
+    def test_enable_hooks_false_skips_win32_hooks_and_foreground_queries(self):
+        with patch("plugins.common.desktop_context._get_foreground_window_info") as mock_fg:
+            mock_fg.return_value = ("Antigravity", "Workspace", 999)
+            self.provider.start()
+            received = []
+            self.provider.add_listener(received.append)
+
+            self.assertFalse(self.provider._running)
+            self.assertIsNone(self.provider._hook_thread)
+            self.assertIsNone(self.provider._debouncer_thread)
+            mock_fg.assert_not_called()
+            self.assertEqual(len(received), 1)
+            self.assertEqual(received[0], ContextSnapshot())
+
+    def test_start_preserves_already_populated_snapshot(self):
+        provider = DesktopContextProvider(enable_hooks=True)
+        provider.update_adce_context(
+            semantic_zone="terminal",
+            active_file="main.py",
+            terminal_shell="pwsh.exe",
+            is_connected=True,
+            process_name="code",
+            window_title="main.py - VSCode",
+        )
+
+        with patch("plugins.common.desktop_context._get_foreground_window_info") as mock_fg, \
+                patch("plugins.common.desktop_context.threading.Thread") as mock_thread:
+            mock_fg.return_value = ("Antigravity", "Live OS Window", 12345)
+            mock_thread.return_value = MagicMock()
+
+            received = []
+            provider.add_listener(received.append)
+            try:
+                mock_fg.assert_not_called()
+                snap = provider.get_current_snapshot()
+                self.assertEqual(snap.process_name, "code")
+                self.assertEqual(snap.window_title, "main.py - VSCode")
+                self.assertEqual(snap.semantic_zone, SemanticZone.TERMINAL)
+                self.assertTrue(snap.is_adce_connected)
+                self.assertEqual(received[-1], snap)
+            finally:
+                provider.stop()
+
+    def test_add_listener_seeds_empty_snapshot_before_initial_callback(self):
+        provider = DesktopContextProvider(enable_hooks=True)
+        with patch("plugins.common.desktop_context.sys.platform", "win32"), \
+                patch("plugins.common.desktop_context._get_foreground_window_info") as mock_fg, \
+                patch("plugins.common.desktop_context.threading.Thread") as mock_thread:
+            mock_fg.return_value = ("waterfox", "Docs - Waterfox", 4242)
+            mock_thread.return_value = MagicMock()
+
+            received = []
+            provider.add_listener(received.append)
+            try:
+                mock_fg.assert_called_once()
+                self.assertEqual(len(received), 1)
+                self.assertEqual(received[0].process_name, "waterfox")
+                self.assertEqual(received[0].window_title, "Docs - Waterfox")
+                self.assertEqual(received[0].hwnd, 4242)
+                self.assertEqual(received[0].semantic_zone, SemanticZone.WEB)
+            finally:
+                provider.stop()
+
 
 class TestPluginUnifiedContextIntegration(unittest.TestCase):
     """Verifies that Dynamic Cursor and Taskbar HUD plugins consume DesktopContextProvider."""
 
     def setUp(self):
-        DesktopContextProvider._reset_for_testing()
+        DesktopContextProvider._reset_for_testing(enable_hooks=False)
         self.provider = DesktopContextProvider.get_instance()
 
     def tearDown(self):

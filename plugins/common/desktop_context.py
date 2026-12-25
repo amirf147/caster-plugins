@@ -334,8 +334,10 @@ class DesktopContextProvider:
 
     _instance: Optional["DesktopContextProvider"] = None
     _lock = threading.RLock()
+    _default_enable_hooks: bool = True
 
-    def __init__(self):
+    def __init__(self, enable_hooks: bool = True):
+        self._enable_hooks = bool(enable_hooks)
         self._listeners: List[Callable[[ContextSnapshot], None]] = []
         self._current_snapshot = ContextSnapshot()
         self._focus_queue: queue.Queue[int] = queue.Queue(maxsize=128)
@@ -353,16 +355,19 @@ class DesktopContextProvider:
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:
-                    cls._instance = DesktopContextProvider()
+                    cls._instance = DesktopContextProvider(
+                        enable_hooks=cls._default_enable_hooks
+                    )
         return cls._instance
 
     @classmethod
-    def _reset_for_testing(cls) -> None:
+    def _reset_for_testing(cls, enable_hooks: bool = True) -> None:
         """Internal helper to reset singleton state between unit tests."""
         with cls._lock:
             if cls._instance is not None:
                 cls._instance.stop()
                 cls._instance = None
+            cls._default_enable_hooks = bool(enable_hooks)
 
     def get_current_snapshot(self) -> ContextSnapshot:
         """Returns the current immutable snapshot."""
@@ -375,12 +380,11 @@ class DesktopContextProvider:
         Immediately invokes the callback with the current snapshot to prevent startup races.
         """
         with self._lock:
+            if not self._running and self._enable_hooks and sys.platform == "win32":
+                self.start()
             if callback not in self._listeners:
                 self._listeners.append(callback)
             snapshot = self._current_snapshot
-
-        if not self._running and sys.platform == "win32":
-            self.start()
 
         try:
             callback(snapshot)
@@ -412,7 +416,7 @@ class DesktopContextProvider:
             proc = process_name if process_name else prev.process_name
             title = window_title if window_title else prev.window_title
 
-            if not proc and sys.platform == "win32":
+            if not proc and sys.platform == "win32" and self._enable_hooks:
                 fg_proc, fg_title, fg_hwnd = _get_foreground_window_info()
                 if fg_proc:
                     proc, title, hwnd = fg_proc, fg_title, fg_hwnd
@@ -459,7 +463,7 @@ class DesktopContextProvider:
 
     def start(self) -> None:
         """Starts background Win32 message hook and focus debouncer loops."""
-        if sys.platform != "win32":
+        if sys.platform != "win32" or not self._enable_hooks:
             return
 
         with self._lock:
@@ -467,16 +471,18 @@ class DesktopContextProvider:
                 return
             self._running = True
 
-            proc, title, hwnd = _get_foreground_window_info()
-            if proc or hwnd:
-                zone = classify_process_zone(proc)
-                self._current_snapshot = ContextSnapshot(
-                    hwnd=hwnd,
-                    process_name=proc,
-                    window_title=title,
-                    semantic_zone=zone,
-                    is_adce_connected=False,
-                )
+            snap = self._current_snapshot
+            if not (snap.process_name or snap.hwnd or snap.is_adce_connected):
+                proc, title, hwnd = _get_foreground_window_info()
+                if proc or hwnd:
+                    zone = classify_process_zone(proc)
+                    self._current_snapshot = ContextSnapshot(
+                        hwnd=hwnd,
+                        process_name=proc,
+                        window_title=title,
+                        semantic_zone=zone,
+                        is_adce_connected=False,
+                    )
 
             self._debouncer_thread = threading.Thread(
                 target=self._focus_debouncer_loop,
@@ -495,7 +501,7 @@ class DesktopContextProvider:
 
     def _win_event_hook_loop(self) -> None:
         """Pumps Win32 messages and captures EVENT_SYSTEM_FOREGROUND notifications."""
-        if not _user32 or not _kernel32:
+        if not _user32 or not _kernel32 or not self._running:
             return
 
         self._hook_thread_id = _kernel32.GetCurrentThreadId()
