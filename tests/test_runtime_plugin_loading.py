@@ -182,6 +182,20 @@ class TestCasterRuntimeBarePackageLoading(unittest.TestCase):
             chat_badge = dc_plugin._bridge._last_sent_badge_id
 
             adce_pkg.adce._ingest_snapshot({
+                "focus": {"semantic_zone": "address_bar"},
+                "window": {"process_name": "Waterfox", "title": "Docs - Waterfox"},
+            })
+            addr_zone = tb_plugin._bridge._cached_zone
+            addr_badge = dc_plugin._bridge._last_sent_badge_id
+
+            adce_pkg.adce._ingest_snapshot({
+                "focus": {"semantic_zone": "web_document"},
+                "window": {"process_name": "Waterfox", "title": "Docs - Waterfox"},
+            })
+            web_zone = tb_plugin._bridge._cached_zone
+            web_badge = dc_plugin._bridge._last_sent_badge_id
+
+            adce_pkg.adce._ingest_snapshot({
                 "focus": {"semantic_zone": "integrated_terminal"},
                 "window": {"process_name": "Code", "title": "repo - Code"},
             })
@@ -196,6 +210,10 @@ class TestCasterRuntimeBarePackageLoading(unittest.TestCase):
                 "loaded_pm": pm_pkg.PluginManagerPlugin.name,
                 "chat_zone": chat_zone,
                 "chat_badge": chat_badge,
+                "addr_zone": addr_zone,
+                "addr_badge": addr_badge,
+                "web_zone": web_zone,
+                "web_badge": web_badge,
                 "term_zone": term_zone,
                 "term_badge": term_badge,
             }))
@@ -209,9 +227,13 @@ class TestCasterRuntimeBarePackageLoading(unittest.TestCase):
             extra_paths=[str(plugins_dir), str(user_root)] + site_paths,
         )
         self.assertEqual(result["loaded_pm"], "plugin_manager")
-        self.assertEqual(result["chat_zone"], "chat")
+        self.assertEqual(result["chat_zone"], "chat_prompt")
         self.assertEqual(result["chat_badge"], "doc_writing")
-        self.assertEqual(result["term_zone"], "terminal")
+        self.assertEqual(result["addr_zone"], "address_bar")
+        self.assertEqual(result["addr_badge"], "web_globe")
+        self.assertEqual(result["web_zone"], "web_document")
+        self.assertEqual(result["web_badge"], "web_globe")
+        self.assertEqual(result["term_zone"], "integrated_terminal")
         self.assertEqual(result["term_badge"], "terminal_prompt")
 
     def test_standalone_plugins_directory_without_caster_user_content_package(self):

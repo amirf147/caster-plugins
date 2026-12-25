@@ -210,7 +210,6 @@ _ZONE_CANONICAL_MAP = {
     "shell": SemanticZone.TERMINAL,
     # Document and writing zones
     "3": SemanticZone.DOCUMENT,
-    "18": SemanticZone.DOCUMENT,
     "document": SemanticZone.DOCUMENT,
     "doc": SemanticZone.DOCUMENT,
     "writing": SemanticZone.DOCUMENT,
@@ -226,6 +225,7 @@ _ZONE_CANONICAL_MAP = {
     "browser": SemanticZone.WEB,
     # Chat and AI assistant zones
     "11": SemanticZone.CHAT,
+    "18": SemanticZone.CHAT,
     "chat": SemanticZone.CHAT,
     "chatprompt": SemanticZone.CHAT,
     "chatconversation": SemanticZone.CHAT,
@@ -327,6 +327,7 @@ class ContextSnapshot:
     active_file: str = ""
     terminal_shell: str = ""
     is_adce_connected: bool = False
+    raw_semantic_zone: str = ""
 
 
 class DesktopContextProvider:
@@ -446,7 +447,8 @@ class DesktopContextProvider:
 
             if is_connected:
                 self._last_adce_update_ts = self._clock()
-                zone = canonicalize_zone(semantic_zone)
+                raw_zone = str(semantic_zone or "").strip()
+                zone = canonicalize_zone(raw_zone)
                 if zone == SemanticZone.UNKNOWN and proc:
                     fallback = classify_process_zone(proc)
                     if fallback != SemanticZone.UNKNOWN:
@@ -460,6 +462,7 @@ class DesktopContextProvider:
                     active_file=active_file,
                     terminal_shell=terminal_shell,
                     is_adce_connected=True,
+                    raw_semantic_zone=raw_zone,
                 )
             else:
                 self._last_adce_update_ts = 0.0
@@ -472,6 +475,7 @@ class DesktopContextProvider:
                     active_file="",
                     terminal_shell="",
                     is_adce_connected=False,
+                    raw_semantic_zone="",
                 )
 
             if new_snapshot == prev:
@@ -511,6 +515,7 @@ class DesktopContextProvider:
                 active_file="",
                 terminal_shell="",
                 is_adce_connected=False,
+                raw_semantic_zone="",
             )
             self._last_adce_update_ts = 0.0
             self._current_snapshot = new_snapshot
@@ -670,10 +675,12 @@ class DesktopContextProvider:
             if prev.is_adce_connected and not stale:
                 if proc.lower() == prev.process_name.lower():
                     zone = prev.semantic_zone
+                    raw_zone = prev.raw_semantic_zone
                     active_file = prev.active_file
                     shell = prev.terminal_shell
                 else:
                     zone = classify_process_zone(proc)
+                    raw_zone = ""
                     active_file = ""
                     shell = ""
                 is_connected = True
@@ -681,6 +688,7 @@ class DesktopContextProvider:
                 if stale:
                     self._last_adce_update_ts = 0.0
                 zone = classify_process_zone(proc)
+                raw_zone = ""
                 active_file = ""
                 shell = ""
                 is_connected = False
@@ -693,6 +701,7 @@ class DesktopContextProvider:
                 active_file=active_file,
                 terminal_shell=shell,
                 is_adce_connected=is_connected,
+                raw_semantic_zone=raw_zone,
             )
             if new_snapshot == prev:
                 return

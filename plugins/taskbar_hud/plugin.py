@@ -109,7 +109,13 @@ class TaskbarHudPlugin(PluginBase):
         if not self._bridge or not self._running:
             return
 
-        zone = snapshot.semantic_zone if (snapshot.is_adce_connected and snapshot.semantic_zone) else "--"
+        zone = "--"
+        raw_zone = ""
+        if snapshot.is_adce_connected:
+            raw_zone = (getattr(snapshot, "raw_semantic_zone", "") or "").strip()
+            if raw_zone and raw_zone.lower() not in ("unknown", "--"):
+                zone = raw_zone
+
         rules_str = "Global"
 
         if snapshot.process_name or snapshot.window_title:
@@ -117,7 +123,11 @@ class TaskbarHudPlugin(PluginBase):
                 active = resolve_active_rules(
                     process_name=snapshot.process_name,
                     window_title=snapshot.window_title,
-                    semantic_zone=snapshot.semantic_zone if snapshot.is_adce_connected else "",
+                    semantic_zone=(
+                        (raw_zone or snapshot.semantic_zone)
+                        if snapshot.is_adce_connected
+                        else ""
+                    ),
                     hwnd=snapshot.hwnd,
                 )
                 rules_str = ", ".join(active) if active else "Global"

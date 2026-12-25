@@ -45,7 +45,7 @@ class TestCanonicalSemanticZoneMapping(unittest.TestCase):
             )
 
     def test_document_and_writing_zone_mappings(self):
-        for raw in ("3", "18", "document", "doc", "writing", "gitcommitbox", "git_commit_box", "notes"):
+        for raw in ("3", "document", "doc", "writing", "gitcommitbox", "git_commit_box", "notes"):
             self.assertEqual(
                 canonicalize_zone(raw),
                 SemanticZone.DOCUMENT,
@@ -61,7 +61,7 @@ class TestCanonicalSemanticZoneMapping(unittest.TestCase):
             )
 
     def test_chat_zone_mappings(self):
-        for raw in ("11", "chat", "chatprompt", "chatconversation", "chatassistant", "assistant", "Chat_Prompt"):
+        for raw in ("11", "18", "chat", "chatprompt", "chatconversation", "chatassistant", "assistant", "Chat_Prompt"):
             self.assertEqual(
                 canonicalize_zone(raw),
                 SemanticZone.CHAT,
@@ -93,6 +93,7 @@ class TestContextSnapshotImmutability(unittest.TestCase):
         self.assertEqual(snap.process_name, "")
         self.assertEqual(snap.window_title, "")
         self.assertEqual(snap.semantic_zone, SemanticZone.UNKNOWN)
+        self.assertEqual(snap.raw_semantic_zone, "")
         self.assertEqual(snap.active_file, "")
         self.assertEqual(snap.terminal_shell, "")
         self.assertFalse(snap.is_adce_connected)
@@ -339,23 +340,88 @@ class TestPluginUnifiedContextIntegration(unittest.TestCase):
             # Taskbar HUD subscribes to DesktopContextProvider
             self.provider.add_listener(plugin._on_desktop_context_changed)
 
-            # Assert resolve_active_rules received hwnd and snapshot parameters
+            # Assert resolve_active_rules received hwnd and fine-grained ADCE zone
             mock_resolve.assert_called_with(
                 process_name="code",
                 window_title="main.py - VSCode",
-                semantic_zone=SemanticZone.EDITOR,
+                semantic_zone="editorcodebuffer",
                 hwnd=0,
             )
 
-            # Verify bridge was notified with active rules and zone
+            # Verify bridge was notified with active rules and fine-grained ADCE zone
             mock_bridge.send_update.assert_called_with(
-                adce_zone=SemanticZone.EDITOR,
+                adce_zone="editorcodebuffer",
                 rules="PythonRule, VSCodeRule",
             )
 
         # Unregister on stop
         plugin.stop()
         self.assertNotIn(plugin._on_desktop_context_changed, self.provider._listeners)
+
+    def test_taskbar_hud_preserves_fine_grained_adce_zones_within_same_coarse_bucket(self):
+        hud_plugin = TaskbarHudPlugin()
+        hud_bridge = MagicMock()
+        hud_bridge._cached_rules = ""
+        hud_bridge._cached_zone = ""
+        hud_plugin._bridge = hud_bridge
+        hud_plugin._running = True
+
+        cursor_plugin = DynamicCursorPlugin()
+        cursor_bridge = MagicMock()
+        cursor_plugin._bridge = cursor_bridge
+        cursor_plugin._running = True
+
+        with patch("plugins.taskbar_hud.plugin.resolve_active_rules", return_value=["Firefox"]):
+            self.provider.add_listener(hud_plugin._on_desktop_context_changed)
+            self.provider.add_listener(cursor_plugin._on_desktop_context_changed)
+            try:
+                hud_bridge.send_update.reset_mock()
+                cursor_bridge.update_context_layer.reset_mock()
+
+                # Transitions inside the same coarse bucket ("web") must still dispatch fine-grained zones
+                for raw_zone in ("web_document", "address_bar", "tab_bar"):
+                    self.provider.update_adce_context(
+                        semantic_zone=raw_zone,
+                        is_connected=True,
+                        process_name="waterfox",
+                        window_title="Docs - Waterfox",
+                    )
+                    self.assertEqual(self.provider.get_current_snapshot().raw_semantic_zone, raw_zone)
+                    self.assertEqual(self.provider.get_current_snapshot().semantic_zone, SemanticZone.WEB)
+                    hud_bridge.send_update.assert_called_with(
+                        adce_zone=raw_zone,
+                        rules="Firefox",
+                    )
+                    cursor_bridge.update_context_layer.assert_called_with("web_globe")
+
+                # Unmapped IDE zones and chat sub-zones remain fine-grained in HUD
+                for raw_zone in ("chat_prompt", "chat_conversation", "command_palette", "sidebar_explorer", "git_commit_box"):
+                    self.provider.update_adce_context(
+                        semantic_zone=raw_zone,
+                        is_connected=True,
+                        process_name="antigravity",
+                        window_title="workspace - Antigravity",
+                    )
+                    hud_bridge.send_update.assert_called_with(
+                        adce_zone=raw_zone,
+                        rules="Firefox",
+                    )
+
+                # Explicit unknown/empty ADCE zones render as "--" rather than leaking process fallback
+                for unknown_zone in ("unknown", "Unknown", "--", ""):
+                    self.provider.update_adce_context(
+                        semantic_zone=unknown_zone,
+                        is_connected=True,
+                        process_name="waterfox",
+                        window_title="Docs - Waterfox",
+                    )
+                    hud_bridge.send_update.assert_called_with(
+                        adce_zone="--",
+                        rules="Firefox",
+                    )
+            finally:
+                hud_plugin.stop()
+                cursor_plugin.stop()
 
     def test_adce_client_disconnect_preserves_window_details(self):
         from plugins.adce.client import AdceBridgeClient
@@ -430,9 +496,9 @@ class TestPluginUnifiedContextIntegration(unittest.TestCase):
                     }
                 )
 
-                # Exactly one dispatch per plugin with canonical zone
+                # Exactly one dispatch per plugin: fine-grained zone to HUD, coarse badge to cursor
                 hud_bridge.send_update.assert_called_once_with(
-                    adce_zone=SemanticZone.TERMINAL,
+                    adce_zone="IntegratedTerminal",
                     rules="VSCodeRule",
                 )
                 cursor_bridge.update_context_layer.assert_called_once_with("terminal_prompt")
@@ -451,7 +517,7 @@ class TestAdceGitCommitPredicate(unittest.TestCase):
 
     def test_document_zones_in_ide_do_not_match_git_commit(self):
         self.client._current_process = "code"
-        for zone in (SemanticZone.DOCUMENT, "document", "Document", "3", "doc", "writing", "notes", "editor", "terminal"):
+        for zone in (SemanticZone.DOCUMENT, "document", "Document", "18", "doc", "writing", "notes", "editor", "terminal"):
             self.client._current_zone = zone
             self.assertFalse(
                 self.client.is_ide_git_commit(),
@@ -461,7 +527,7 @@ class TestAdceGitCommitPredicate(unittest.TestCase):
     def test_git_commit_zones_in_ide_match(self):
         for proc in ("code", "antigravity", "cursor", "code.exe"):
             self.client._current_process = proc
-            for zone in ("GitCommitBox", "gitcommitbox", "git_commit_box", "git-commit-box", "git_commit", "18"):
+            for zone in ("GitCommitBox", "gitcommitbox", "git_commit_box", "git-commit-box", "git_commit", "3"):
                 self.client._current_zone = zone
                 self.assertTrue(
                     self.client.is_ide_git_commit(),
@@ -509,6 +575,7 @@ class TestAdceStallFallbackAndHookRecovery(unittest.TestCase):
         provider._handle_foreground_window_changed(555, "Code", "app.py - VSCode")
         self.assertEqual(received[-1].hwnd, 555)
         self.assertEqual(received[-1].semantic_zone, SemanticZone.TERMINAL)
+        self.assertEqual(received[-1].raw_semantic_zone, "terminal")
         self.assertEqual(received[-1].terminal_shell, "pwsh.exe")
         self.assertTrue(received[-1].is_adce_connected)
 
@@ -517,6 +584,7 @@ class TestAdceStallFallbackAndHookRecovery(unittest.TestCase):
         provider._handle_foreground_window_changed(777, "waterfox", "Docs - Waterfox")
         self.assertEqual(received[-1].process_name, "waterfox")
         self.assertEqual(received[-1].semantic_zone, SemanticZone.WEB)
+        self.assertEqual(received[-1].raw_semantic_zone, "")
         self.assertEqual(received[-1].terminal_shell, "")
         self.assertTrue(received[-1].is_adce_connected)
 
@@ -525,6 +593,7 @@ class TestAdceStallFallbackAndHookRecovery(unittest.TestCase):
         provider._handle_foreground_window_changed(888, "notepad", "notes.txt - Notepad")
         self.assertEqual(received[-1].process_name, "notepad")
         self.assertEqual(received[-1].semantic_zone, SemanticZone.DOCUMENT)
+        self.assertEqual(received[-1].raw_semantic_zone, "")
         self.assertFalse(received[-1].is_adce_connected)
 
         # ADCE recovery restores connected state
@@ -585,6 +654,7 @@ class TestAdceStallFallbackAndHookRecovery(unittest.TestCase):
         self.assertEqual(snap.process_name, "code")
         self.assertEqual(snap.window_title, "script.py - VSCode")
         self.assertEqual(snap.semantic_zone, SemanticZone.EDITOR)
+        self.assertEqual(snap.raw_semantic_zone, "")
         self.assertEqual(snap.active_file, "")
         self.assertEqual(snap.terminal_shell, "")
         self.assertEqual(received[-1], snap)

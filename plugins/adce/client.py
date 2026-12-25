@@ -464,7 +464,7 @@ class AdceBridgeClient(object):
     def get_current_terminal_shell(self) -> str:
         return self._current_terminal_shell
 
-    _GIT_COMMIT_ZONES = frozenset({"gitcommitbox", "gitcommit", "18"})
+    _GIT_COMMIT_ZONES = frozenset({"gitcommitbox", "gitcommit", "3"})
 
     @staticmethod
     def _normalize_raw_zone(zone_str: str) -> str:
