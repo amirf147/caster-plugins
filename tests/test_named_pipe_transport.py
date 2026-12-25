@@ -22,7 +22,6 @@ from plugins.common.named_pipe import (
     NdjsonFraming,
 )
 from plugins.dynamic_cursor.bridge import DynamicCursorBridgeClient
-from plugins.dynamic_cursor.printer_handler import DynamicCursorPrintHandler
 from plugins.taskbar_hud.bridge import TaskbarHudBridgeClient
 from plugins.taskbar_hud.printer_handler import TaskbarHudPrintHandler
 
@@ -575,19 +574,7 @@ class TestTaskbarHudBridgeRefactored(unittest.TestCase):
 
 
 class TestCleanedPrinterHandlers(unittest.TestCase):
-    """Verifies printer handlers ignore system messages and handle commands and rejections cleanly."""
-
-    def test_dynamic_cursor_printer_handler_ignores_system_messages(self):
-        mock_bridge = MagicMock()
-        handler = DynamicCursorPrintHandler(bridge=mock_bridge)
-
-        handler.handle_message([
-            "@ Caster: Microphone is sleeping",
-            "@ Microphone is on",
-            "@ Microphone is off",
-            "@ ready",
-        ])
-        mock_bridge.update_mic_layer.assert_not_called()
+    """Verifies TaskbarHudPrintHandler ignores system messages and handles commands and rejections cleanly."""
 
     def test_taskbar_hud_printer_handler_ignores_system_messages(self):
         mock_bridge = MagicMock()

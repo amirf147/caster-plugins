@@ -11,7 +11,7 @@ state deduplication, plugin lifecycle, and manifest options schema.
 import json
 import struct
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from plugins.common.desktop_context import (
     ContextSnapshot,
@@ -27,7 +27,6 @@ from plugins.dynamic_cursor.context_mapper import (
     resolve_context_badge,
 )
 from plugins.dynamic_cursor.plugin import DynamicCursorPlugin
-from plugins.dynamic_cursor.printer_handler import DynamicCursorPrintHandler
 from plugins.plugin_manager.core.options import OptionType
 from plugins.plugin_manager.core.scanner import PluginScanner
 
@@ -201,9 +200,11 @@ class TestDynamicCursorPluginLifecycle(unittest.TestCase):
     """Verifies plugin initialization, event routing, and teardown."""
 
     def setUp(self):
+        DynamicCursorBridgeClient._instance = None
         DesktopContextProvider._reset_for_testing(enable_hooks=False)
 
     def tearDown(self):
+        DynamicCursorBridgeClient._instance = None
         DesktopContextProvider._reset_for_testing()
 
     def test_plugin_initialize_and_event_routing(self):
@@ -262,14 +263,18 @@ class TestDynamicCursorPluginLifecycle(unittest.TestCase):
         plugin.stop()
         self.assertFalse(plugin._running)
 
-    def test_printer_handler_ignores_system_messages(self):
-        mock_bridge = MagicMock()
-        handler = DynamicCursorPrintHandler(bridge=mock_bridge)
+    def test_plugin_does_not_register_global_printer_handler(self):
+        plugin = DynamicCursorPlugin()
+        mock_nexus = MagicMock()
+        mock_dh = MagicMock()
 
-        handler.handle_message(["@ Caster: Microphone is sleeping"])
-        handler.handle_message(["@ Caster: Microphone is on"])
-        handler.handle_message(["@ Microphone is off"])
-        mock_bridge.update_mic_layer.assert_not_called()
+        with patch("castervoice.lib.printer.get_delegating_handler", return_value=mock_dh):
+            plugin.initialize(mock_nexus, {"pipe_name": "test_no_printer", "autostart_daemon": False})
+            plugin.stop()
+
+        self.assertFalse(hasattr(plugin, "_print_handler"))
+        mock_dh.register_handler.assert_not_called()
+        mock_dh.unregister_handler.assert_not_called()
 
 
 class TestPluginScannerMetadata(unittest.TestCase):

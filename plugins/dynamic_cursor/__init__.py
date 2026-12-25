@@ -17,14 +17,12 @@ from .context_mapper import (
     resolve_context_badge,
 )
 from .plugin import DynamicCursorPlugin, get_plugin
-from .printer_handler import DynamicCursorPrintHandler
 
 __all__ = [
     "DynamicCursorPlugin",
     "DynamicCursorBridgeClient",
     "get_dynamic_cursor_bridge",
     "resolve_context_badge",
-    "DynamicCursorPrintHandler",
     "get_plugin",
     "BROWSER_PROCESS_NAMES",
     "IDE_PROCESS_NAMES",

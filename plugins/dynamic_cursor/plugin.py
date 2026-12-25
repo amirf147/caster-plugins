@@ -16,11 +16,6 @@ import sys
 from typing import Optional
 
 try:
-    from castervoice.lib import printer
-except ImportError:
-    printer = None
-
-try:
     from castervoice.lib.plugin import PluginBase
 except ImportError:
     try:
@@ -32,14 +27,6 @@ except ImportError:
             from caster_user_content.plugins.common.plugin_base import PluginBase
 
 try:
-    from plugins.common.plugin_base import unregister_printer_handler
-except ImportError:
-    try:
-        from ..common.plugin_base import unregister_printer_handler
-    except ImportError:
-        from caster_user_content.plugins.common.plugin_base import unregister_printer_handler
-
-try:
     from plugins.common.desktop_context import DesktopContextProvider
 except ImportError:
     try:
@@ -49,7 +36,6 @@ except ImportError:
 
 from .bridge import DynamicCursorBridgeClient
 from .context_mapper import resolve_context_badge
-from .printer_handler import DynamicCursorPrintHandler
 
 _logger = logging.getLogger("caster.plugins.dynamic_cursor")
 
@@ -113,7 +99,6 @@ class DynamicCursorPlugin(PluginBase):
     def __init__(self):
         super(DynamicCursorPlugin, self).__init__()
         self._bridge = None
-        self._print_handler = None
         self._running = False
 
     def initialize(self, nexus, config):
@@ -146,12 +131,6 @@ class DynamicCursorPlugin(PluginBase):
             sleeping_tint=sleeping_tint,
             muted_tint=muted_tint,
         )
-
-        self._print_handler = DynamicCursorPrintHandler(bridge=self._bridge)
-        if printer and hasattr(printer, "get_delegating_handler"):
-            dh = printer.get_delegating_handler()
-            if hasattr(dh, "register_handler"):
-                dh.register_handler(self._print_handler)
 
         if nexus and hasattr(nexus, "engine_modes_manager") and nexus.engine_modes_manager:
             nexus.engine_modes_manager.add_mic_listener(self._on_mic_mode_changed)
@@ -203,10 +182,6 @@ class DynamicCursorPlugin(PluginBase):
 
         if self._bridge:
             self._bridge.stop()
-
-        if self._print_handler:
-            unregister_printer_handler(self._print_handler)
-            self._print_handler = None
 
         if self._nexus and hasattr(self._nexus, "engine_modes_manager") and self._nexus.engine_modes_manager:
             try:

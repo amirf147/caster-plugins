@@ -12,7 +12,6 @@ import logging
 import socket
 import subprocess
 import sys
-import time
 
 try:
     from castervoice.lib.plugin import PluginBase
@@ -47,25 +46,6 @@ def _is_daemon_alive(host="127.0.0.1", port=8424, timeout=0.5):
             return True
     except (OSError, socket.error):
         return False
-
-
-def _terminate_process_tree(pid: int):
-    """Cleanly terminates a process and all of its child processes on Windows."""
-    if not pid:
-        return
-    try:
-        if sys.platform == "win32":
-            # taskkill /F /T kills the specified process and all child processes (e.g. dotnet -> ADCE.Daemon)
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL,
-                timeout=3,
-                check=False,
-            )
-    except Exception as ex:
-        _logger.debug("Failed to taskkill process tree for PID %s: %s", pid, ex)
 
 
 def _spawn_daemon(host="127.0.0.1", port=8424, command=None, cwd=None):
@@ -124,7 +104,6 @@ class AdcePlugin(PluginBase):
         self._startup_command = None
         self._startup_cwd = None
         self._spawned_proc = None
-        self._atexit_registered = False
 
     def initialize(self, nexus, config):
         super(AdcePlugin, self).initialize(nexus, config)
@@ -144,19 +123,19 @@ class AdcePlugin(PluginBase):
         if sys.platform != "win32":
             return
 
-        # 1. Probe daemon status and auto-spawn if missing and enabled
-        if self._autostart and not _is_daemon_alive(self._host, self._port):
-            self._spawned_proc = _spawn_daemon(
-                host=self._host,
-                port=self._port,
-                command=self._startup_command,
-                cwd=self._startup_cwd,
-            )
-            time.sleep(0.5)
-        elif _is_daemon_alive(self._host, self._port):
-            _logger.info("ADCE daemon already running on %s:%d. Reusing instance.", self._host, self._port)
+        # 1. Probe daemon status at most once and auto-spawn if missing and enabled
+        if self._autostart:
+            if _is_daemon_alive(self._host, self._port):
+                _logger.info("ADCE daemon already running on %s:%d. Reusing instance.", self._host, self._port)
+            else:
+                self._spawned_proc = _spawn_daemon(
+                    host=self._host,
+                    port=self._port,
+                    command=self._startup_command,
+                    cwd=self._startup_cwd,
+                )
 
-        # 2. Start bridge client connection
+        # 2. Start bridge client connection; its SSE reconnect loop handles initial readiness
         if self._client:
             self._client.start()
 
