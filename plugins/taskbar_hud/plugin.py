@@ -70,7 +70,7 @@ class TaskbarHudPlugin(PluginBase):
             _logger.warning("taskbar_hud plugin is only supported on Windows (win32). Skipping initialization.")
             return
 
-        pipe_name = config.get("pipe_name", "CasterTaskbarHud")
+        pipe_name = config.get("pipe_name") or "CasterTaskbarHud"
         self._bridge = TaskbarHudBridgeClient.get_instance(pipe_name=pipe_name)
 
         # 1. Register delegating printer message handler

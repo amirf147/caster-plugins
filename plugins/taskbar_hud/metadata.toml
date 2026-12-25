@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Amir Farhadi
+
 name = "taskbar_hud"
 version = "1.1.0"
 description = "Windows 11 Taskbar HUD Windhawk mod Named Pipe bridge."
@@ -6,3 +9,8 @@ dependencies = []
 min_caster_version = "1.7.0"
 platforms = ["windows"]
 entry_point = "plugin.py:TaskbarHudPlugin"
+
+[options.pipe_name]
+type = "string"
+default = "CasterTaskbarHud"
+description = "Win32 Named Pipe endpoint name (\\\\.\\pipe\\<name>) created by the Taskbar HUD Windhawk mod."

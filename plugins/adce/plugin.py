@@ -50,13 +50,13 @@ def _is_daemon_alive(host="127.0.0.1", port=8424, timeout=0.5):
 
 def _spawn_daemon(host="127.0.0.1", port=8424, command=None, cwd=None):
     """Spawns the ADCE daemon process detached in the background."""
-    if cwd is None:
+    if not cwd:
         if ADCE_DIRECTORY and os.path.isdir(ADCE_DIRECTORY):
             cwd = ADCE_DIRECTORY
         elif os.path.isdir(_DEFAULT_ADCE_REPO):
             cwd = _DEFAULT_ADCE_REPO
 
-    if command is None:
+    if not command:
         if ADCE_PROJECT:
             command = ["dotnet", "run", "--project", ADCE_PROJECT]
         else:
@@ -111,11 +111,13 @@ class AdcePlugin(PluginBase):
             _logger.warning("adce plugin is only supported on Windows (win32). Skipping initialization.")
             return
 
-        self._host = config.get("host", "127.0.0.1")
+        self._host = config.get("host") or "127.0.0.1"
         self._port = int(config.get("port", 8424))
         self._autostart = bool(config.get("autostart", True))
-        self._startup_command = config.get("startup_command", None)
-        self._startup_cwd = config.get("startup_cwd", None)
+        raw_cmd = config.get("startup_command", None)
+        self._startup_command = raw_cmd.strip() or None if isinstance(raw_cmd, str) else raw_cmd
+        raw_cwd = config.get("startup_cwd", None)
+        self._startup_cwd = raw_cwd.strip() or None if isinstance(raw_cwd, str) else raw_cwd
         self._client = AdceBridgeClient.get_instance(host=self._host, port=self._port)
 
     def start(self):

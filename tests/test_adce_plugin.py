@@ -92,6 +92,34 @@ class TestAdcePluginLifecycle(unittest.TestCase):
         mock_sleep.assert_not_called()
         mock_client.start.assert_called_once()
 
+    def test_empty_string_startup_options_normalize_to_none(self):
+        plugin = AdcePlugin()
+        mock_client = MagicMock()
+
+        with patch.object(adce_plugin_mod.sys, "platform", "win32"), patch.object(
+            adce_plugin_mod.AdceBridgeClient, "get_instance", return_value=mock_client
+        ), patch.object(adce_plugin_mod, "_is_daemon_alive", return_value=False), patch.object(
+            adce_plugin_mod, "_spawn_daemon", return_value=None
+        ) as mock_spawn:
+            plugin.initialize(
+                MagicMock(),
+                {
+                    "host": "",
+                    "port": 8424,
+                    "autostart": True,
+                    "startup_command": "   ",
+                    "startup_cwd": "",
+                },
+            )
+            plugin.start()
+
+        mock_spawn.assert_called_once_with(
+            host="127.0.0.1",
+            port=8424,
+            command=None,
+            cwd=None,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

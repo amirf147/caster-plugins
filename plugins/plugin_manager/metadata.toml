@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Amir Farhadi
+
 name = "plugin_manager"
 version = "1.0.0"
 description = "Plugin manager GUI and headless registry engine for external Caster plugins."
@@ -6,3 +9,10 @@ dependencies = []
 min_caster_version = "1.7.0"
 platforms = ["windows", "linux", "darwin"]
 entry_point = "plugin.py:PluginManagerPlugin"
+
+[options.ipc_port]
+type = "int"
+default = 8344
+min = 1024
+max = 65535
+description = "Loopback XML-RPC TCP port used for live communication between the Plugin Manager GUI and Caster."
