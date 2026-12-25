@@ -120,7 +120,6 @@ class DynamicCursorPlugin(PluginBase):
         super(DynamicCursorPlugin, self).__init__()
         self._bridge = None
         self._print_handler = None
-        self._adce_connected = False
         self._running = False
 
     def initialize(self, nexus, config):
@@ -163,42 +162,11 @@ class DynamicCursorPlugin(PluginBase):
         if nexus and hasattr(nexus, "engine_modes_manager") and nexus.engine_modes_manager:
             nexus.engine_modes_manager.add_mic_listener(self._on_mic_mode_changed)
 
-        try:
-            from adce import add_context_listener
-            add_context_listener(self._on_adce_context_changed)
-        except Exception:
-            try:
-                from caster_user_content.plugins.adce import add_context_listener
-                add_context_listener(self._on_adce_context_changed)
-            except Exception:
-                pass
-
     def _on_mic_mode_changed(self, mode: str):
         """Dispatches microphone state updates to the Dynamic Cursor bridge."""
         if not self._bridge:
             return
         self._bridge.update_mic_layer(mode)
-
-    def _on_adce_context_changed(
-        self,
-        process_name: str = "",
-        window_title: str = "",
-        semantic_zone: str = "",
-        active_file: str = "",
-        is_connected: bool = True,
-        **kwargs,
-    ):
-        """Dispatches ADCE context updates to the Dynamic Cursor bridge."""
-        self._adce_connected = bool(is_connected)
-        if not self._bridge:
-            return
-
-        if is_connected:
-            badge_id = resolve_context_badge(process_name, semantic_zone, window_title)
-            self._bridge.update_context_layer(badge_id)
-        else:
-            badge_id = resolve_context_badge(process_name, "", window_title)
-            self._bridge.update_context_layer(badge_id)
 
     def _on_desktop_context_changed(self, snapshot):
         """Handles context updates from DesktopContextProvider."""
@@ -257,16 +225,6 @@ class DynamicCursorPlugin(PluginBase):
         if self._nexus and hasattr(self._nexus, "engine_modes_manager") and self._nexus.engine_modes_manager:
             try:
                 self._nexus.engine_modes_manager.remove_mic_listener(self._on_mic_mode_changed)
-            except Exception:
-                pass
-
-        try:
-            from adce import remove_context_listener
-            remove_context_listener(self._on_adce_context_changed)
-        except Exception:
-            try:
-                from caster_user_content.plugins.adce import remove_context_listener
-                remove_context_listener(self._on_adce_context_changed)
             except Exception:
                 pass
 

@@ -54,7 +54,6 @@ class TaskbarHudPlugin(PluginBase):
         super(TaskbarHudPlugin, self).__init__()
         self._bridge = None
         self._print_handler = None
-        self._adce_connected = False
         self._running = False
 
     def initialize(self, nexus, config):
@@ -74,19 +73,6 @@ class TaskbarHudPlugin(PluginBase):
         if nexus and hasattr(nexus, "engine_modes_manager") and nexus.engine_modes_manager:
             nexus.engine_modes_manager.add_mic_listener(self._on_mic_mode_changed)
 
-        # 3. Optionally attach to ADCE context listener if ADCE plugin is loaded
-        try:
-            from adce import add_context_listener
-
-            add_context_listener(self._on_adce_context_changed)
-        except Exception:
-            try:
-                from caster_user_content.plugins.adce import add_context_listener
-
-                add_context_listener(self._on_adce_context_changed)
-            except Exception:
-                pass
-
     def _on_mic_mode_changed(self, mode):
         """Dispatches mic state transitions to Taskbar HUD."""
         if not self._bridge:
@@ -98,29 +84,6 @@ class TaskbarHudPlugin(PluginBase):
             status=status,
             command=command,
         )
-
-    def _on_adce_context_changed(
-        self, process_name="", window_title="", semantic_zone="", active_file="", is_connected=True, **kwargs
-    ):
-        """Forwards ADCE sub-window zone transitions and active rules to Taskbar HUD."""
-        self._adce_connected = bool(is_connected)
-        if not self._bridge:
-            return
-        zone = semantic_zone if (is_connected and semantic_zone) else "--"
-        rules_str = "Global"
-        if is_connected and process_name:
-            try:
-                active = resolve_active_rules(
-                    process_name=process_name,
-                    window_title=window_title,
-                    semantic_zone=semantic_zone,
-                )
-                rules_str = ", ".join(active) if active else "Global"
-            except Exception as ex:
-                _logger.debug("Context resolution error: %s", ex)
-        if self._bridge._cached_rules != rules_str or self._bridge._cached_zone != zone:
-            _logger.debug("[Taskbar HUD] Focus: '%s' -> Rules: '%s' | Zone: '%s'", process_name, rules_str, zone)
-        self._bridge.send_update(adce_zone=zone, rules=rules_str)
 
     def _on_desktop_context_changed(self, snapshot):
         """Forwards desktop context snapshots and active rules to Taskbar HUD."""
@@ -186,16 +149,6 @@ class TaskbarHudPlugin(PluginBase):
 
         if DesktopContextProvider:
             DesktopContextProvider.get_instance().remove_listener(self._on_desktop_context_changed)
-
-        try:
-            from adce import remove_context_listener
-            remove_context_listener(self._on_adce_context_changed)
-        except Exception:
-            try:
-                from caster_user_content.plugins.adce import remove_context_listener
-                remove_context_listener(self._on_adce_context_changed)
-            except Exception:
-                pass
 
         if self._bridge:
             self._bridge.stop()

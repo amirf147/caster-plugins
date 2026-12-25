@@ -13,6 +13,11 @@ import struct
 import unittest
 from unittest.mock import MagicMock
 
+from plugins.common.desktop_context import (
+    ContextSnapshot,
+    DesktopContextProvider,
+    SemanticZone,
+)
 from plugins.dynamic_cursor.bridge import DynamicCursorBridgeClient
 from plugins.dynamic_cursor.context_mapper import (
     BROWSER_PROCESS_NAMES,
@@ -195,6 +200,12 @@ class TestDynamicCursorBridgeClient(unittest.TestCase):
 class TestDynamicCursorPluginLifecycle(unittest.TestCase):
     """Verifies plugin initialization, event routing, and teardown."""
 
+    def setUp(self):
+        DesktopContextProvider._reset_for_testing(enable_hooks=False)
+
+    def tearDown(self):
+        DesktopContextProvider._reset_for_testing()
+
     def test_plugin_initialize_and_event_routing(self):
         plugin = DynamicCursorPlugin()
         mock_nexus = MagicMock()
@@ -213,6 +224,7 @@ class TestDynamicCursorPluginLifecycle(unittest.TestCase):
         self.assertIsNotNone(plugin._bridge)
         self.assertEqual(plugin._bridge._listening_tint, "#00FF00")
         self.assertEqual(plugin._bridge._sleeping_tint, "#FF0000")
+        self.assertFalse(hasattr(plugin, "_on_adce_context_changed"))
 
         # Engine modes listener registration verified
         mock_nexus.engine_modes_manager.add_mic_listener.assert_called_once_with(
@@ -223,19 +235,27 @@ class TestDynamicCursorPluginLifecycle(unittest.TestCase):
         plugin._on_mic_mode_changed("sleeping")
         self.assertEqual(plugin._bridge._last_sent_mic_payload["tint_rgba"], "#FF0000")
 
-        # Trigger ADCE context transition
-        plugin._on_adce_context_changed(
-            process_name="waterfox",
-            semantic_zone="WebDocument",
-            is_connected=True,
+        plugin._running = True
+
+        # Trigger desktop context transition with ADCE connected
+        plugin._on_desktop_context_changed(
+            ContextSnapshot(
+                process_name="waterfox",
+                window_title="Mozilla",
+                semantic_zone=SemanticZone.WEB,
+                is_adce_connected=True,
+            )
         )
         self.assertEqual(plugin._bridge._last_sent_badge_id, "web_globe")
 
-        # ADCE disconnect cleans context badge
-        plugin._on_adce_context_changed(
-            process_name="notepad",
-            semantic_zone="",
-            is_connected=False,
+        # ADCE disconnect falls back to process classification
+        plugin._on_desktop_context_changed(
+            ContextSnapshot(
+                process_name="notepad",
+                window_title="Notes",
+                semantic_zone=SemanticZone.DOCUMENT,
+                is_adce_connected=False,
+            )
         )
         self.assertEqual(plugin._bridge._last_sent_badge_id, "doc_writing")
 

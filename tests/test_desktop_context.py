@@ -386,6 +386,59 @@ class TestPluginUnifiedContextIntegration(unittest.TestCase):
         finally:
             client.remove_context_listener(listener)
 
+    def test_adce_ingest_dispatches_once_per_plugin_via_desktop_context_only(self):
+        from plugins.adce.client import AdceBridgeClient
+
+        client = AdceBridgeClient.get_instance()
+        initial_adce_listeners = list(client._context_listeners)
+
+        hud_plugin = TaskbarHudPlugin()
+        cursor_plugin = DynamicCursorPlugin()
+
+        self.assertFalse(hasattr(hud_plugin, "_on_adce_context_changed"))
+        self.assertFalse(hasattr(cursor_plugin, "_on_adce_context_changed"))
+
+        mock_nexus = MagicMock()
+        mock_nexus.engine_modes_manager.get_mic_mode.return_value = "on"
+
+        hud_bridge = MagicMock()
+        hud_bridge._cached_rules = ""
+        hud_bridge._cached_zone = ""
+        cursor_bridge = MagicMock()
+
+        with patch("plugins.taskbar_hud.plugin.TaskbarHudBridgeClient.get_instance", return_value=hud_bridge), \
+                patch("plugins.dynamic_cursor.plugin.DynamicCursorBridgeClient.get_instance", return_value=cursor_bridge), \
+                patch("plugins.taskbar_hud.plugin.resolve_active_rules", return_value=["VSCodeRule"]):
+            hud_plugin.initialize(mock_nexus, {"pipe_name": "test_hud_once"})
+            cursor_plugin.initialize(mock_nexus, {"pipe_name": "test_cursor_once", "autostart_daemon": False})
+
+            # Neither plugin may attach directly to AdceBridgeClient listeners
+            self.assertEqual(list(client._context_listeners), initial_adce_listeners)
+
+            hud_plugin.start()
+            cursor_plugin.start()
+            try:
+                hud_bridge.send_update.reset_mock()
+                cursor_bridge.update_context_layer.reset_mock()
+
+                client._ingest_snapshot(
+                    {
+                        "window": {"process_name": "code", "title": "app.py - VSCode"},
+                        "focus": {"semantic_zone": "IntegratedTerminal"},
+                        "ide_context": {"active_tab": {"title": "app.py"}},
+                    }
+                )
+
+                # Exactly one dispatch per plugin with canonical zone
+                hud_bridge.send_update.assert_called_once_with(
+                    adce_zone=SemanticZone.TERMINAL,
+                    rules="VSCodeRule",
+                )
+                cursor_bridge.update_context_layer.assert_called_once_with("terminal_prompt")
+            finally:
+                hud_plugin.stop()
+                cursor_plugin.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

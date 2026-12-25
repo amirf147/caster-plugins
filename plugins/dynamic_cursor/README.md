@@ -11,7 +11,7 @@ Named Pipe bridge projecting real-time Caster microphone states and Active Deskt
 
 ## Architecture Overview
 
-The `dynamic_cursor` plugin integrates Caster engine state transitions with the standalone [dynamic-cursor](https://github.com/amirf147/dynamic-cursor) daemon. It subscribes in-process to `EngineModesManager` and `adce.add_context_listener`, dispatching two orthogonal visual layers across a low-latency Win32 Named Pipe (`\\.\pipe\dynamic_cursor`):
+The `dynamic_cursor` plugin integrates Caster engine state transitions with the standalone [dynamic-cursor](https://github.com/amirf147/dynamic-cursor) daemon. It subscribes in-process to `EngineModesManager` and `DesktopContextProvider`, dispatching two orthogonal visual layers across a low-latency Win32 Named Pipe (`\\.\pipe\dynamic_cursor`):
 
 1. **Microphone Layer (`layer_id="caster_mic"`, `priority=80`)**: Tints the hardware cursor body green when awake, red when sleeping, and gray with a muted badge when off.
 2. **Context Layer (`layer_id="adce_context"`, `priority=30`)**: Stamps bottom-right corner badges indicating semantic focus (`web_globe`, `code_brackets`, `terminal_prompt`, `doc_writing`).
