@@ -20,7 +20,10 @@ except ImportError:
     try:
         from ..common.paths import resolve_data_dir
     except ImportError:
-        from caster_user_content.plugins.common.paths import resolve_data_dir
+        try:
+            from caster_user_content.plugins.common.paths import resolve_data_dir
+        except ImportError:
+            from common.paths import resolve_data_dir
 
 _logger = logging.getLogger("caster.plugins.plugin_manager.runner_bridge")
 

@@ -22,10 +22,13 @@ except ImportError:
     try:
         from ...common.paths import resolve_plugins_dir, resolve_settings_path
     except ImportError:
-        from caster_user_content.plugins.common.paths import (
-            resolve_plugins_dir,
-            resolve_settings_path,
-        )
+        try:
+            from caster_user_content.plugins.common.paths import (
+                resolve_plugins_dir,
+                resolve_settings_path,
+            )
+        except ImportError:
+            from common.paths import resolve_plugins_dir, resolve_settings_path
 
 _logger = logging.getLogger("caster.plugins.plugin_manager.sync")
 

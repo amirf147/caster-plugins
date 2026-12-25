@@ -28,11 +28,18 @@ except ImportError:
             resolve_user_dir,
         )
     except ImportError:
-        from caster_user_content.plugins.common.paths import (
-            atomic_write_text,
-            resolve_settings_path,
-            resolve_user_dir,
-        )
+        try:
+            from caster_user_content.plugins.common.paths import (
+                atomic_write_text,
+                resolve_settings_path,
+                resolve_user_dir,
+            )
+        except ImportError:
+            from common.paths import (
+                atomic_write_text,
+                resolve_settings_path,
+                resolve_user_dir,
+            )
 
 from .options import OptionDefinition, validate_and_coerce
 

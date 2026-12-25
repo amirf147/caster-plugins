@@ -9,6 +9,8 @@ to the Windows 11 Taskbar HUD Windhawk mod via Named Pipes with NDJSON framing.
 """
 
 import logging
+import os
+import sys
 import threading
 import time
 from typing import List, Optional, Union
@@ -19,10 +21,13 @@ except ImportError:
     try:
         from ..common.named_pipe import NamedPipeTransport, NdjsonFraming
     except ImportError:
-        from caster_user_content.plugins.common.named_pipe import (
-            NamedPipeTransport,
-            NdjsonFraming,
-        )
+        try:
+            from caster_user_content.plugins.common.named_pipe import (
+                NamedPipeTransport,
+                NdjsonFraming,
+            )
+        except ImportError:
+            from common.named_pipe import NamedPipeTransport, NdjsonFraming
 
 _logger = logging.getLogger("caster.plugins.taskbar_hud.bridge")
 
@@ -161,3 +166,25 @@ class TaskbarHudBridgeClient(object):
 def get_taskbar_hud_bridge(pipe_name: str = "CasterTaskbarHud") -> TaskbarHudBridgeClient:
     """Returns singleton TaskbarHudBridgeClient instance."""
     return TaskbarHudBridgeClient.get_instance(pipe_name=pipe_name)
+
+
+def _register_canonical_module() -> None:
+    """Prevents split-brain TaskbarHudBridgeClient singletons across import paths."""
+    canonical_key = "_caster_plugins_canonical.taskbar_hud_bridge"
+    this_name = __name__
+    mod = sys.modules.get(this_name)
+    if mod is None:
+        return
+    existing = sys.modules.get(canonical_key)
+    if (
+        existing is not None
+        and existing is not mod
+        and os.path.realpath(getattr(existing, "__file__", "")) == os.path.realpath(__file__)
+    ):
+        sys.modules[this_name] = existing
+        globals().update({k: v for k, v in existing.__dict__.items() if k != "__name__"})
+        return
+    sys.modules[canonical_key] = mod
+
+
+_register_canonical_module()

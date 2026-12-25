@@ -19,7 +19,10 @@ except ImportError:
     try:
         from ...common.paths import resolve_plugins_dir
     except ImportError:
-        from caster_user_content.plugins.common.paths import resolve_plugins_dir
+        try:
+            from caster_user_content.plugins.common.paths import resolve_plugins_dir
+        except ImportError:
+            from common.paths import resolve_plugins_dir
 
 try:
     import tomllib

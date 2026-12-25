@@ -14,7 +14,13 @@ except ImportError:
     try:
         from plugins.common.plugin_base import PluginBase
     except ImportError:
-        from ..common.plugin_base import PluginBase
+        try:
+            from ..common.plugin_base import PluginBase
+        except ImportError:
+            try:
+                from caster_user_content.plugins.common.plugin_base import PluginBase
+            except ImportError:
+                from common.plugin_base import PluginBase
 
 from .core.ipc_server import PluginManagerIpcServer
 from .core.registry import PluginRegistry

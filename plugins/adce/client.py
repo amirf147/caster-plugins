@@ -15,6 +15,8 @@ Features:
 import http.client
 import json
 import logging
+import os
+import sys
 import threading
 import time
 import urllib.request
@@ -38,12 +40,20 @@ except ImportError:
             canonicalize_zone,
         )
     except ImportError:
-        from caster_user_content.plugins.common.desktop_context import (
-            DesktopContextProvider,
-            IDE_PROCESS_NAMES,
-            SemanticZone,
-            canonicalize_zone,
-        )
+        try:
+            from caster_user_content.plugins.common.desktop_context import (
+                DesktopContextProvider,
+                IDE_PROCESS_NAMES,
+                SemanticZone,
+                canonicalize_zone,
+            )
+        except ImportError:
+            from common.desktop_context import (
+                DesktopContextProvider,
+                IDE_PROCESS_NAMES,
+                SemanticZone,
+                canonicalize_zone,
+            )
 
 _logger = logging.getLogger("caster.plugins.adce")
 
@@ -73,6 +83,10 @@ class AdceBridgeClient(object):
 
         self._sse_thread = None
         self._poll_thread = None
+        self._active_conn = None
+        self._sse_timeout = 10
+        self._consecutive_post_errors = 0
+        self._max_consecutive_post_errors = 5
         self._verbose_logging = True
         self._context_listeners = []
 
@@ -137,16 +151,33 @@ class AdceBridgeClient(object):
             self._poll_thread = threading.Thread(target=self._polling_loop, name="ADCE-MCP-Poller", daemon=True)
             self._poll_thread.start()
 
+    def configure(self, host="127.0.0.1", port=8424):
+        """Updates target host and port before or between connections."""
+        with self._lock:
+            self._host = str(host or "127.0.0.1")
+            self._port = int(port)
+
     def stop(self):
-        """Stops all background threads."""
+        """Stops all background threads and closes any open SSE connection."""
         self._running = False
+        self._close_active_connection()
+
+    def _close_active_connection(self):
+        """Closes the active SSE HTTPConnection to unblock readline immediately."""
+        conn = self._active_conn
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     def _sse_listener_loop(self):
         """Streaming SSE reader using http.client.HTTPConnection (automatic chunk decoding)."""
         while self._running:
             conn = None
             try:
-                conn = http.client.HTTPConnection(self._host, self._port, timeout=30)
+                conn = http.client.HTTPConnection(self._host, self._port, timeout=self._sse_timeout)
+                self._active_conn = conn
                 conn.request("GET", "/sse", headers={"Accept": "text/event-stream"})
                 resp = conn.getresponse()
 
@@ -159,6 +190,7 @@ class AdceBridgeClient(object):
                     continue
 
                 self._is_connected = True
+                self._consecutive_post_errors = 0
                 print(
                     "\n[ADCE Bridge] Connected to ADCE live stream at http://{}:{}/sse".format(self._host, self._port)
                 )
@@ -204,6 +236,8 @@ class AdceBridgeClient(object):
                     self._handle_disconnect()
                 _logger.debug("ADCE SSE listener exception: %s", ex)
             finally:
+                if self._active_conn is conn:
+                    self._active_conn = None
                 if conn:
                     try:
                         conn.close()
@@ -292,8 +326,26 @@ class AdceBridgeClient(object):
             req = urllib.request.Request(self._post_url, data=json_bytes, headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=0.8) as resp:
                 _ = resp.read()
+            self._consecutive_post_errors = 0
+        except urllib.error.HTTPError as ex:
+            if ex.code in (400, 404, 410):
+                self._record_post_error()
+        except (urllib.error.URLError, OSError, TimeoutError):
+            self._record_post_error()
         except Exception:
             pass
+
+    def _record_post_error(self):
+        """Forces an SSE session re-handshake after repeated POST/session failures."""
+        self._consecutive_post_errors += 1
+        if self._consecutive_post_errors >= self._max_consecutive_post_errors:
+            _logger.debug(
+                "ADCE MCP POST failed %d times consecutively; resetting SSE session.",
+                self._consecutive_post_errors,
+            )
+            self._consecutive_post_errors = 0
+            self._post_url = None
+            self._close_active_connection()
 
     def _handle_data_message(self, data_str: str):
         """Parses incoming MCP tool result or direct snapshot JSON."""
@@ -515,3 +567,25 @@ def print_adce_status():
     print("=" * 65 + "\n")
 
     printer.out(msg)
+
+
+def _register_canonical_module() -> None:
+    """Prevents split-brain AdceBridgeClient singletons across bare vs qualified imports."""
+    canonical_key = "_caster_plugins_canonical.adce_client"
+    this_name = __name__
+    mod = sys.modules.get(this_name)
+    if mod is None:
+        return
+    existing = sys.modules.get(canonical_key)
+    if (
+        existing is not None
+        and existing is not mod
+        and os.path.realpath(getattr(existing, "__file__", "")) == os.path.realpath(__file__)
+    ):
+        sys.modules[this_name] = existing
+        globals().update({k: v for k, v in existing.__dict__.items() if k != "__name__"})
+        return
+    sys.modules[canonical_key] = mod
+
+
+_register_canonical_module()

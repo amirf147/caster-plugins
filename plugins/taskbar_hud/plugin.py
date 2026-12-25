@@ -18,7 +18,13 @@ except ImportError:
     try:
         from plugins.common.plugin_base import PluginBase
     except ImportError:
-        from ..common.plugin_base import PluginBase
+        try:
+            from ..common.plugin_base import PluginBase
+        except ImportError:
+            try:
+                from caster_user_content.plugins.common.plugin_base import PluginBase
+            except ImportError:
+                from common.plugin_base import PluginBase
 
 try:
     from plugins.common.plugin_base import unregister_printer_handler
@@ -26,7 +32,10 @@ except ImportError:
     try:
         from ..common.plugin_base import unregister_printer_handler
     except ImportError:
-        from caster_user_content.plugins.common.plugin_base import unregister_printer_handler
+        try:
+            from caster_user_content.plugins.common.plugin_base import unregister_printer_handler
+        except ImportError:
+            from common.plugin_base import unregister_printer_handler
 
 try:
     from plugins.common.desktop_context import DesktopContextProvider
@@ -34,7 +43,10 @@ except ImportError:
     try:
         from ..common.desktop_context import DesktopContextProvider
     except ImportError:
-        DesktopContextProvider = None
+        try:
+            from caster_user_content.plugins.common.desktop_context import DesktopContextProvider
+        except ImportError:
+            from common.desktop_context import DesktopContextProvider
 
 from .bridge import TaskbarHudBridgeClient
 from .printer_handler import TaskbarHudPrintHandler
@@ -47,8 +59,7 @@ except ImportError:
         try:
             from caster_user_content.plugins.common.context_resolver import resolve_active_rules
         except ImportError:
-            def resolve_active_rules(**kwargs):
-                return []
+            from common.context_resolver import resolve_active_rules
 
 _logger = logging.getLogger("caster.plugins.taskbar_hud")
 

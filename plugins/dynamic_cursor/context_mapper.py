@@ -31,14 +31,24 @@ except ImportError:
             canonicalize_zone,
         )
     except ImportError:
-        from caster_user_content.plugins.common.desktop_context import (
-            BROWSER_PROCESS_NAMES,
-            IDE_PROCESS_NAMES,
-            TERMINAL_PROCESS_NAMES,
-            WRITING_PROCESS_NAMES,
-            SemanticZone,
-            canonicalize_zone,
-        )
+        try:
+            from caster_user_content.plugins.common.desktop_context import (
+                BROWSER_PROCESS_NAMES,
+                IDE_PROCESS_NAMES,
+                TERMINAL_PROCESS_NAMES,
+                WRITING_PROCESS_NAMES,
+                SemanticZone,
+                canonicalize_zone,
+            )
+        except ImportError:
+            from common.desktop_context import (
+                BROWSER_PROCESS_NAMES,
+                IDE_PROCESS_NAMES,
+                TERMINAL_PROCESS_NAMES,
+                WRITING_PROCESS_NAMES,
+                SemanticZone,
+                canonicalize_zone,
+            )
 
 __all__ = [
     "BROWSER_PROCESS_NAMES",

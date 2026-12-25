@@ -19,7 +19,13 @@ except ImportError:
     try:
         from plugins.common.plugin_base import PluginBase
     except ImportError:
-        from ..common.plugin_base import PluginBase
+        try:
+            from ..common.plugin_base import PluginBase
+        except ImportError:
+            try:
+                from caster_user_content.plugins.common.plugin_base import PluginBase
+            except ImportError:
+                from common.plugin_base import PluginBase
 from .client import AdceBridgeClient
 
 _DEFAULT_ADCE_REPO = os.path.normpath(os.path.expanduser(r"~\Documents\repos\active-desktop-context-engine"))
@@ -119,6 +125,8 @@ class AdcePlugin(PluginBase):
         raw_cwd = config.get("startup_cwd", None)
         self._startup_cwd = raw_cwd.strip() or None if isinstance(raw_cwd, str) else raw_cwd
         self._client = AdceBridgeClient.get_instance(host=self._host, port=self._port)
+        if hasattr(self._client, "configure"):
+            self._client.configure(host=self._host, port=self._port)
 
     def start(self):
         super(AdcePlugin, self).start()

@@ -9,6 +9,8 @@ to the native Dynamic Cursor daemon using the shared NamedPipeTransport.
 """
 
 import logging
+import os
+import sys
 import threading
 from typing import List, Optional
 
@@ -18,10 +20,13 @@ except ImportError:
     try:
         from ..common.named_pipe import LengthPrefixedFraming, NamedPipeTransport
     except ImportError:
-        from caster_user_content.plugins.common.named_pipe import (
-            LengthPrefixedFraming,
-            NamedPipeTransport,
-        )
+        try:
+            from caster_user_content.plugins.common.named_pipe import (
+                LengthPrefixedFraming,
+                NamedPipeTransport,
+            )
+        except ImportError:
+            from common.named_pipe import LengthPrefixedFraming, NamedPipeTransport
 
 _logger = logging.getLogger("caster.plugins.dynamic_cursor.bridge")
 
@@ -204,3 +209,25 @@ def get_dynamic_cursor_bridge(
 ) -> DynamicCursorBridgeClient:
     """Returns singleton DynamicCursorBridgeClient instance."""
     return DynamicCursorBridgeClient.get_instance(pipe_name=pipe_name, **kwargs)
+
+
+def _register_canonical_module() -> None:
+    """Prevents split-brain DynamicCursorBridgeClient singletons across import paths."""
+    canonical_key = "_caster_plugins_canonical.dynamic_cursor_bridge"
+    this_name = __name__
+    mod = sys.modules.get(this_name)
+    if mod is None:
+        return
+    existing = sys.modules.get(canonical_key)
+    if (
+        existing is not None
+        and existing is not mod
+        and os.path.realpath(getattr(existing, "__file__", "")) == os.path.realpath(__file__)
+    ):
+        sys.modules[this_name] = existing
+        globals().update({k: v for k, v in existing.__dict__.items() if k != "__name__"})
+        return
+    sys.modules[canonical_key] = mod
+
+
+_register_canonical_module()

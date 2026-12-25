@@ -12,6 +12,7 @@ rules.toml configuration and Dragonfly FuncContext predicates.
 
 import ast
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set, Union
@@ -607,3 +608,25 @@ def resolve_active_rules(
         semantic_zone=semantic_zone,
         hwnd=hwnd,
     )
+
+
+def _register_canonical_module() -> None:
+    """Prevents duplicate RuleCatalog singletons across import paths."""
+    canonical_key = "_caster_plugins_canonical.context_resolver"
+    this_name = __name__
+    mod = sys.modules.get(this_name)
+    if mod is None:
+        return
+    existing = sys.modules.get(canonical_key)
+    if (
+        existing is not None
+        and existing is not mod
+        and os.path.realpath(getattr(existing, "__file__", "")) == os.path.realpath(__file__)
+    ):
+        sys.modules[this_name] = existing
+        globals().update({k: v for k, v in existing.__dict__.items() if k != "__name__"})
+        return
+    sys.modules[canonical_key] = mod
+
+
+_register_canonical_module()

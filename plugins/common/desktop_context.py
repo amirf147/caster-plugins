@@ -714,3 +714,25 @@ class DesktopContextProvider:
                 _user32.PostThreadMessageW(self._hook_thread_id, WM_QUIT, 0, 0)
             except Exception:
                 pass
+
+
+def _register_canonical_module() -> None:
+    """Prevents split-brain DesktopContextProvider singletons across import paths."""
+    canonical_key = "_caster_plugins_canonical.desktop_context"
+    this_name = __name__
+    mod = sys.modules.get(this_name)
+    if mod is None:
+        return
+    existing = sys.modules.get(canonical_key)
+    if (
+        existing is not None
+        and existing is not mod
+        and os.path.realpath(getattr(existing, "__file__", "")) == os.path.realpath(__file__)
+    ):
+        sys.modules[this_name] = existing
+        globals().update({k: v for k, v in existing.__dict__.items() if k != "__name__"})
+        return
+    sys.modules[canonical_key] = mod
+
+
+_register_canonical_module()
