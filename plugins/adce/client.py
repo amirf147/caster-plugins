@@ -433,9 +433,23 @@ class AdceBridgeClient(object):
         "webdocument": "webdocument",
     }
 
+    _GIT_COMMIT_ZONES = frozenset({"gitcommitbox", "gitcommit", "18"})
+
+    @staticmethod
+    def _normalize_raw_zone(zone_str: str) -> str:
+        return str(zone_str or "").strip().lower().replace("_", "").replace(" ", "").replace("-", "")
+
+    def _is_ide_process(self) -> bool:
+        proc = (self._current_process or "").strip().lower()
+        if not proc:
+            return False
+        if proc.endswith(".exe"):
+            proc = proc[:-4]
+        return proc in IDE_PROCESS_NAMES or any(ide in proc for ide in IDE_PROCESS_NAMES)
+
     @classmethod
     def _canonicalize_zone(cls, zone_str: str) -> str:
-        norm = str(zone_str or "").lower().replace("_", "").replace(" ", "")
+        norm = cls._normalize_raw_zone(zone_str)
         if canonicalize_zone and SemanticZone:
             canon = canonicalize_zone(norm)
             if canon != SemanticZone.UNKNOWN:
@@ -447,28 +461,28 @@ class AdceBridgeClient(object):
             if isinstance(app_names, str):
                 app_names = [app_names]
             app_set = {a.lower() for a in app_names}
-            if self._current_process not in app_set and not any(a in self._current_process for a in app_set):
+            if not self._current_process or (
+                self._current_process not in app_set
+                and not any(a in self._current_process for a in app_set)
+            ):
                 return False
 
         return self._canonicalize_zone(self._current_zone) == self._canonicalize_zone(target_zone)
 
     def is_ide_terminal(self) -> bool:
         """Predicate checking if focus is currently in an integrated IDE terminal."""
-        is_ide_app = any(ide in self._current_process or self._current_process in ide for ide in IDE_PROCESS_NAMES)
         zone = self._canonicalize_zone(self._current_zone)
-        return is_ide_app and zone in ("terminal", "integratedterminal", "2")
+        return self._is_ide_process() and zone in ("terminal", "integratedterminal", "2")
 
     def is_ide_editor(self) -> bool:
         """Predicate checking if focus is currently in a code editor buffer."""
-        is_ide_app = any(ide in self._current_process or self._current_process in ide for ide in IDE_PROCESS_NAMES)
         zone = self._canonicalize_zone(self._current_zone)
-        return is_ide_app and zone in ("editor", "editorbuffer", "editorcodebuffer", "1")
+        return self._is_ide_process() and zone in ("editor", "editorbuffer", "editorcodebuffer", "1")
 
     def is_ide_git_commit(self) -> bool:
         """Predicate checking if focus is in a Git commit message box."""
-        is_ide_app = any(ide in self._current_process or self._current_process in ide for ide in IDE_PROCESS_NAMES)
-        zone = self._canonicalize_zone(self._current_zone)
-        return is_ide_app and zone in ("document", "gitcommitbox", "18")
+        raw_norm = self._normalize_raw_zone(self._current_zone)
+        return self._is_ide_process() and raw_norm in self._GIT_COMMIT_ZONES
 
 
 adce = AdceBridgeClient.get_instance()

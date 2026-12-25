@@ -440,5 +440,43 @@ class TestPluginUnifiedContextIntegration(unittest.TestCase):
                 cursor_plugin.stop()
 
 
+class TestAdceGitCommitPredicate(unittest.TestCase):
+    """Verifies is_ide_git_commit() matches only git commit box zones, not all document zones."""
+
+    def setUp(self):
+        from plugins.adce.client import AdceBridgeClient
+
+        self.client = AdceBridgeClient()
+
+    def test_document_zones_in_ide_do_not_match_git_commit(self):
+        self.client._current_process = "code"
+        for zone in (SemanticZone.DOCUMENT, "document", "Document", "3", "doc", "writing", "notes", "editor", "terminal"):
+            self.client._current_zone = zone
+            self.assertFalse(
+                self.client.is_ide_git_commit(),
+                f"is_ide_git_commit() must be False for non-git-commit zone: {zone!r}",
+            )
+
+    def test_git_commit_zones_in_ide_match(self):
+        for proc in ("code", "antigravity", "cursor", "code.exe"):
+            self.client._current_process = proc
+            for zone in ("GitCommitBox", "gitcommitbox", "git_commit_box", "git-commit-box", "git_commit", "18"):
+                self.client._current_zone = zone
+                self.assertTrue(
+                    self.client.is_ide_git_commit(),
+                    f"is_ide_git_commit() must be True for proc={proc!r}, zone={zone!r}",
+                )
+
+    def test_non_ide_or_empty_process_never_matches(self):
+        for proc in ("", "notepad", "waterfox", "explorer"):
+            self.client._current_process = proc
+            self.client._current_zone = "GitCommitBox"
+            self.assertFalse(self.client.is_ide_git_commit())
+            self.client._current_zone = "terminal"
+            self.assertFalse(self.client.is_ide_terminal())
+            self.client._current_zone = "editor"
+            self.assertFalse(self.client.is_ide_editor())
+
+
 if __name__ == "__main__":
     unittest.main()
